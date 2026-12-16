@@ -27,10 +27,21 @@ export default function MobileApp(){
   if(!sessionOwner.current)sessionOwner.current=new SessionCoordinator(nativeSessionStore(invoke),value=>setSession(value?{...value,events:[...value.events]}:null));
   const refresh=async()=>{setStatus(await native<NativeStatus>('status'));setSessions(await invoke<SessionSummary[]>('list_chat_sessions',{query:null}));};
   useEffect(()=>{void refresh().catch(failure=>setError(String(failure)));return()=>{controller.current?.abort();};},[]);
-  const action=async(operation:()=>Promise<void>)=>{setBusy(true);setError('');try{await operation();await refresh();}catch(failure){setError(String(failure));}finally{setBusy(false);}};
+  const action=async(operation:()=>Promise<void>)=>{
+    setBusy(true);setError('');
+    try{await operation();}catch(failure){setError(String(failure));}
+    finally{await refresh().catch(failure=>setError(String(failure)));setBusy(false);}
+  };
   const permission=async(command:string)=>{setStatus(await native<NativeStatus>(command));};
   const microphone=async(system=false)=>{
-    if(!status?.recording){if(!status?.microphone)await permission('request_microphone');await native(system?'begin_playback':'start_microphone');}
+    if(!status?.recording){
+      if(!status?.microphone){
+        const granted=await native<NativeStatus>('request_microphone');
+        setStatus(granted);
+        if(!granted.microphone)throw new Error('Allow microphone permission first');
+      }
+      await native(system?'begin_playback':'start_microphone');
+    }
     else{const result=await native<{audioBase64:string}>('stop_microphone');
       await sessionOwner.current!.append({kind:'audio',timestamp:Date.now(),text:'',channel:status?.playback?'[system]':'[mic]'},{base64:result.audioBase64,mime:'audio/wav'});
       const binary=atob(result.audioBase64);const bytes=Uint8Array.from(binary,char=>char.charCodeAt(0));const transcript=await transcribeRanked(new Blob([bytes],{type:'audio/wav'}));
@@ -90,7 +101,7 @@ export default function MobileApp(){
         {'speechSynthesis' in window&&<button className={button} onClick={()=>speechSynthesis.cancel()}>{t('Stop speech')}</button>}
       </div>
       <form className="sticky bottom-0 space-y-2 border-t bg-background p-3" onSubmit={event=>{event.preventDefault();void ask();}}><textarea className="w-full resize-y rounded border bg-background p-2" rows={3} value={text} onChange={event=>setText(event.target.value)} placeholder={t('Ask Fluely')} disabled={busy}/><div className="flex flex-wrap gap-2"><button className={button} disabled={busy||reading||(!text.trim()&&!image&&!files.length)}>{t('Send')}</button>{busy&&<button type="button" className={button} onClick={()=>controller.current?.abort()}>{t('Stop')}</button>}
-        <button type="button" className={button} disabled={busy||status?.playback} onClick={()=>void action(microphone)}>{t(status?.recording?'Stop and transcribe':'Record microphone')}</button>
+        <button type="button" className={button} disabled={busy||status?.playback} onClick={()=>void action(microphone)}>{t(status?.recording&&!status.playback?'Stop and transcribe':'Record microphone')}</button>
         <button type="button" className={button} disabled={busy||(status?.recording&&!status.playback)} onClick={()=>void action(()=>microphone(true))}>{t(status?.playback?'Stop and transcribe':'Record system audio')}</button>
         <button type="button" className={button} disabled={busy} onClick={()=>void action(capture)}>{t('Capture screen')}</button>
         <button type="button" className={button} disabled={busy} onClick={()=>void action(async()=>{if(status?.overlayVisible)await native('hide_overlay');else if(!status?.overlay)await permission('request_overlay');else await native('show_overlay');})}>{t(status?.overlayVisible?'Hide overlay':status?.overlay?'Show overlay':'Allow overlay')}</button></div></form>

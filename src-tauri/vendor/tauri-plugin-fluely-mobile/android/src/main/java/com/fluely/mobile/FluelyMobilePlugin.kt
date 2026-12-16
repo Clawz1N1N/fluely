@@ -40,7 +40,18 @@ class FluelyMobilePlugin(private val activity: Activity) : Plugin(activity) {
         try {
             if (!activity.hasWindowFocus()) { invoke.reject("Open Fluely before starting a foreground service"); return }
             ContextCompat.startForegroundService(activity, Intent(activity, FluelyCaptureService::class.java).setAction(action))
-            invoke.resolve(JSObject().apply { put("started", true) })
+            // Wait for the foreground service before the UI refreshes its controls.
+            val handler = Handler(Looper.getMainLooper())
+            val deadline = android.os.SystemClock.elapsedRealtime() + 5000
+            handler.post(object: Runnable {
+                override fun run() {
+                    val service=FluelyCaptureService.instance
+                    val ready=if(action==FluelyCaptureService.MICROPHONE) service?.recording==true else service?.overlayVisible==true
+                    if(ready) invoke.resolve(statusObject())
+                    else if(android.os.SystemClock.elapsedRealtime()>=deadline) invoke.reject("Foreground service did not start")
+                    else handler.postDelayed(this,75)
+                }
+            })
         } catch (failure: Exception) { invoke.reject(failure.message ?: "Cannot start Fluely service") }
     }
     @Command fun showOverlay(invoke: Invoke) {

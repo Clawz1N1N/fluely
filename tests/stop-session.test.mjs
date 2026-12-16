@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -33,6 +34,7 @@ async function call(action, pid, startedUtc) {
     child.once('close', code => { clearTimeout(deadline); resolve({ code, stdout, stderr }); });
   });
 }
+test('Windows session cleanup only terminates owned processes', {skip:process.platform!=='win32'}, async()=>{
 try {
   owned = await launch('root'); control = await launch('control');
   assert.equal(owned.length, 5, 'root, two children, and two grandchildren must be alive');
@@ -64,3 +66,4 @@ try {
   if (identity && owned.some(alive)) { try { await call('Stop', owned[0], identity.startedUtc); } catch {} }
   for (const child of children) { try { child.kill(); } catch {} }
 }
+});

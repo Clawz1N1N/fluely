@@ -42,7 +42,7 @@ class FluelyCaptureService : Service() {
     @Volatile private var lastAt = 0L
     @Volatile private var projection: MediaProjection? = null
     val projecting get() = projection != null
-    fun latest(): String? = if(streaming && SystemClock.elapsedRealtime()-lastAt < 5000) lastFrame else null
+    fun latest(): String? = if(streaming && projection!=null) lastFrame else null
     fun endVideo() { if(streaming){stopProjection(); stopIfIdle()} }
     private var display: VirtualDisplay? = null
     private var reader: ImageReader? = null
@@ -136,10 +136,10 @@ class FluelyCaptureService : Service() {
             if(reader !== source)return@setOnImageAvailableListener
             val frame = source.acquireLatestImage() ?: return@setOnImageAvailableListener
             try {
-                if(streaming && lastFrame!=null && SystemClock.elapsedRealtime()-lastAt<450)return@setOnImageAvailableListener
+                if(streaming && lastFrame!=null && SystemClock.elapsedRealtime()-lastAt<950)return@setOnImageAvailableListener
                 val plane = frame.planes[0]; val paddedWidth = plane.rowStride / plane.pixelStride
                 val padded = Bitmap.createBitmap(paddedWidth, height, Bitmap.Config.ARGB_8888); padded.copyPixelsFromBuffer(plane.buffer)
-                val bitmap = Bitmap.createBitmap(padded, 0, 0, width, height); val bytes = ByteArrayOutputStream(); bitmap.compress(Bitmap.CompressFormat.JPEG, 90, bytes)
+                val bitmap = Bitmap.createBitmap(padded, 0, 0, width, height); val bytes = ByteArrayOutputStream(); bitmap.compress(Bitmap.CompressFormat.JPEG, if(streaming) 78 else 90, bytes)
                 val encoded=Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
                 if(streaming){lastFrame=encoded;lastAt=SystemClock.elapsedRealtime()}
                 val reply = captureReply; captureReply = null; reply?.invoke(if(streaming) "started" else encoded, null)

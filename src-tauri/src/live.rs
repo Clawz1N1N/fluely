@@ -13,7 +13,7 @@ const ENDPOINT:&str="wss://generativelanguage.googleapis.com/ws/google.ai.genera
 const FRAME_PERIOD: Duration = Duration::from_millis(1010);
 struct Session {
     id: String,
-    stop: oneshot::Sender<()>,
+    stop: Option<oneshot::Sender<()>>,
     questions: mpsc::Sender<String>,
 }
 #[derive(Default)]
@@ -21,8 +21,8 @@ pub struct LiveState(Mutex<Option<Session>>);
 pub fn cancel<R: Runtime>(app: &AppHandle<R>) {
     if let Some(state) = app.try_state::<LiveState>() {
         if let Ok(mut slot) = state.0.lock() {
-            if let Some(s) = slot.take() {
-                let _ = s.stop.send(());
+            if let Some(stop) = slot.as_mut().and_then(|s| s.stop.take()) {
+                let _ = stop.send(());
             }
         }
     }
@@ -93,8 +93,8 @@ pub async fn start_live(
     #[cfg(desktop)]
     {
         crate::sleep::ensure_awake(&app)?;
-        if !window.is_visible().unwrap_or(false) {
-            return Err("Open the chat window".into());
+        if !window.is_visible().unwrap_or(false) || !crate::shell::answer_is_interactive(&app) {
+            return Err("Enable interaction in the chat window".into());
         }
     }
     let (tx, rx) = mpsc::channel(2);
@@ -107,7 +107,7 @@ pub async fn start_live(
         }
         *slot = Some(Session {
             id: id.clone(),
-            stop,
+            stop: Some(stop),
             questions: tx,
         });
     }
@@ -116,17 +116,22 @@ pub async fn start_live(
            _=&mut stopped=>Ok(()),
            result=run(&app,&window,&id,key,model,question,rx)=>result,
         };
+        #[cfg(target_os = "android")]
+        {
+            let handle = app.clone();
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                tauri_plugin_fluely_mobile::end_projection(&handle)
+            })
+            .await;
+        }
         let state = app.state::<LiveState>();
         if let Ok(mut slot) = state.0.lock() {
             if slot.as_ref().is_some_and(|s| s.id == id) {
                 slot.take();
             }
         }
-        #[cfg(target_os = "android")]
-        {
-            let _ = tauri_plugin_fluely_mobile::end_projection(&app);
-        }
-        let _ = window.emit_to(window.label(),
+        let _ = window.emit_to(
+            window.label(),
             "fluely-live",
             json!({"id":id,"ended":true,"error":result.err()}),
         );

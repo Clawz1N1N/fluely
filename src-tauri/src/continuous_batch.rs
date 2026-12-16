@@ -41,38 +41,33 @@ impl RunGeneration {
     }
 }
 
-pub struct RawFrame {
-    pub width: u32,
-    pub height: u32,
-    pub rgba: Vec<u8>,
+/// Retain only the same RGB samples the change detector actually compares.
+pub struct FrameSamples {
+    width: u32,
+    height: u32,
+    rgb: Vec<[u8; 3]>,
 }
 
-impl RawFrame {
-    pub fn difference(&self, other: &Self) -> f32 {
-        let expected = self.width as usize * self.height as usize * 4;
-        if self.width != other.width
-            || self.height != other.height
-            || self.rgba.len() != expected
-            || other.rgba.len() != expected
-        {
-            return 1.0;
-        }
-        let mut total = 0;
-        let mut changed = 0;
-        for y in (0..self.height as usize).step_by(8) {
-            for x in (0..self.width as usize).step_by(8) {
-                let offset = (y * self.width as usize + x) * 4;
-                total += 1;
-                if (0..3).any(|c| self.rgba[offset + c].abs_diff(other.rgba[offset + c]) > 16) {
-                    changed += 1;
-                }
+impl FrameSamples {
+    pub fn new(width: u32, height: u32, rgba: &[u8]) -> Self {
+        let stride = width as usize * 4;
+        let mut rgb = Vec::new();
+        if stride != 0 && stride.checked_mul(height as usize) == Some(rgba.len()) {
+            rgb.reserve(width.div_ceil(8) as usize * height.div_ceil(8) as usize);
+            for row in rgba.chunks_exact(stride).step_by(8) {
+                rgb.extend(row.chunks_exact(4).step_by(8).map(|p| [p[0],p[1],p[2]]));
             }
         }
-        if total == 0 {
-            0.0
-        } else {
-            changed as f32 / total as f32
+        Self { width, height, rgb }
+    }
+    pub fn difference(&self, other: &Self) -> f32 {
+        if self.width != other.width || self.height != other.height
+            || self.rgb.is_empty() || self.rgb.len() != other.rgb.len() {
+            return 1.0;
         }
+        let changed = self.rgb.iter().zip(&other.rgb)
+            .filter(|(a,b)| (0..3).any(|i| a[i].abs_diff(b[i]) > 16)).count();
+        changed as f32 / self.rgb.len() as f32
     }
 }
 
@@ -455,36 +450,25 @@ mod tests {
     }
 
     #[test]
+    fn screen_cache_preserves_threshold_edges_and_ignores_alpha() {
+        let mut data = vec![0; 9*9*4];
+        let baseline = FrameSamples::new(9,9,&data);
+        assert_eq!(baseline.rgb.len(),4);
+        data[0]=16; data[3]=255; data[4]=255;
+        assert_eq!(baseline.difference(&FrameSamples::new(9,9,&data)),0.0);
+        data[4*(8*9+8)+2]=17;
+        assert_eq!(baseline.difference(&FrameSamples::new(9,9,&data)),0.25);
+        assert_eq!(baseline.difference(&FrameSamples::new(9,9,&[])),1.0);
+    }
+    #[test]
     fn per_monitor_raw_frames_compare_without_encoded_image_decoding() {
         let mut previous = HashMap::new();
-        previous.insert(
-            1,
-            RawFrame {
-                width: 8,
-                height: 8,
-                rgba: vec![0; 256],
-            },
-        );
-        previous.insert(
-            2,
-            RawFrame {
-                width: 8,
-                height: 8,
-                rgba: vec![255; 256],
-            },
-        );
-        let frame = RawFrame {
-            width: 8,
-            height: 8,
-            rgba: vec![0; 256],
-        };
+        previous.insert(1, FrameSamples::new(8,8,&[0;256]));
+        previous.insert(2, FrameSamples::new(8,8,&[255;256]));
+        let frame = FrameSamples::new(8,8,&[0;256]);
         assert_eq!(previous[&1].difference(&frame), 0.0);
         assert_eq!(previous[&2].difference(&frame), 1.0);
-        let resized = RawFrame {
-            width: 16,
-            height: 4,
-            rgba: vec![0; 256],
-        };
+        let resized = FrameSamples::new(16,4,&[0;256]);
         assert_eq!(previous[&1].difference(&resized), 1.0);
     }
 }

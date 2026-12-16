@@ -23,7 +23,12 @@ export function estimateContextTokens(text:string):number{
   const previous=estimates.get(text);if(previous!==undefined)return previous;
   let count=0;for(const piece of textPieces(text))count+=tokenizer().encode(piece,[],[]).length;
   const total=Math.ceil(count*1.15);
-  if(estimates.size>=64)estimates.delete(estimates.keys().next().value!);estimates.set(text,total);return total;
+  // Keep repeated short prompts, never whole documents or long chat histories.
+  if(text.length<=4096){
+    if(estimates.size>=64)estimates.delete(estimates.keys().next().value!);
+    estimates.set(text,total);
+  }
+  return total;
 }
 export function contextInputTokens(prompt:string,text:string,history:Message[],images:string[]=[]):number {
   return 24+estimateContextTokens(prompt)+estimateContextTokens(text)

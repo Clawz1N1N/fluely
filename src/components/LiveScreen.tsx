@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
-import {listen} from '@tauri-apps/api/event';
+import {getCurrentWebviewWindow} from '@tauri-apps/api/webviewWindow';
 import {useI18n} from '@/lib/i18n';
 
 type Update = {id:string; ended?:boolean; frames?:number; text?:string; done?:boolean; error?:string};
@@ -26,7 +26,7 @@ export function LiveScreen({mobile=false,disabled=false,inactive=false}:{mobile?
   useEffect(()=>{if(inactive){void stop();setOpen(false);setReply('');setQuestion('');setError('');}},[inactive]);
   const submit=async()=>{
     const query=question.trim();
-    if(!query||disabled||inactive||(active&&!frames))return;
+    if(!query||disabled||inactive||(active&&!frames)||(!active&&session.current))return;
     setError('');
     if(active){
       try{await invoke('ask_live',{question:query});setQuestion('');}
@@ -39,7 +39,7 @@ export function LiveScreen({mobile=false,disabled=false,inactive=false}:{mobile?
     const id=crypto.randomUUID();
     session.current=id;setActive(true);setFrames(0);setReply('');
     try{
-      const unlisten=await listen<Update>('fluely-live',({payload:p})=>{
+      const unlisten=await getCurrentWebviewWindow().listen<Update>('fluely-live',({payload:p})=>{
         if(p.id!==id||session.current!==id)return;
         if(p.frames)setFrames(p.frames);
         if(p.text||p.done)setReply(prev=>(prev+(p.text??'')+(p.done?'\n':'')).slice(-8000));
@@ -52,6 +52,7 @@ export function LiveScreen({mobile=false,disabled=false,inactive=false}:{mobile?
         if(session.current!==id){await invoke('plugin:fluely-mobile|end_video');return;}
       }
       await invoke('start_live',{id,key,model:model.trim(),question:query});
+      if(session.current!==id){await invoke('stop_live');return;}
       setQuestion('');
     }catch(e){if(session.current===id){setError(String(e));await stop();}}
   };

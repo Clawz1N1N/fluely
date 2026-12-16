@@ -24,7 +24,7 @@ export const DEFAULT_RESPONSE_SETTINGS: ResponseSettings = {
 export const getResponseSettings = (): ResponseSettings => {
   const shared=cachedChatPreferences();
   try {
-    const stored = localStorage.getItem(STORAGE_KEYS.RESPONSE_SETTINGS);
+    const stored = globalThis.localStorage?.getItem(STORAGE_KEYS.RESPONSE_SETTINGS);
     if (!stored) {
       return {...DEFAULT_RESPONSE_SETTINGS,responseLength:shared?.response_length??DEFAULT_RESPONSE_SETTINGS.responseLength,language:shared?.response_language??DEFAULT_RESPONSE_SETTINGS.language};
     }

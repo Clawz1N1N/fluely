@@ -11,7 +11,7 @@ use xcap::Monitor;
 
 #[path = "continuous_batch.rs"]
 mod batch_core;
-use batch_core::{capture_due, BatchQueue, DispatchKind, RawFrame, RunGeneration};
+use batch_core::{capture_due, BatchQueue, DispatchKind, FrameSamples, RunGeneration};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -95,7 +95,7 @@ pub struct ContinuousState {
     run: RunGeneration,
     lifecycle: Mutex<()>,
     capture: Mutex<()>,
-    previous: Mutex<HashMap<u32, RawFrame>>,
+    previous: Mutex<HashMap<u32, FrameSamples>>,
     pending: Mutex<BatchQueue<Frame, TranscriptSegment>>,
 }
 
@@ -193,7 +193,8 @@ pub fn live_frame(app:&AppHandle, monitor:&str) -> Result<String,String> {
     let _capture=lock(&state.capture)?;
     let screen=select_monitors(monitor)?.remove(0);
     let image=screen.capture_image().map_err(|e|format!("Screen capture: {e}"))?;
-    let rgb=image::DynamicImage::ImageRgba8(image).thumbnail(1280,1280).to_rgb8();
+    let image=image::DynamicImage::ImageRgba8(image);
+    let rgb=if image.width().max(image.height())>1280 {image.thumbnail(1280,1280).into_rgb8()} else {image.into_rgb8()};
     let mut jpeg=Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg,78)
         .encode_image(&rgb).map_err(|e|e.to_string())?;
@@ -260,8 +261,8 @@ fn capture_frames(app: &AppHandle, force: bool, token: Option<u64>) -> Result<()
     Ok(())
 }
 
-fn read_frames(settings: &CaptureSettings, force: bool, previous: &mut HashMap<u32, RawFrame>)
-    -> Result<(Vec<Frame>, Vec<(u32, RawFrame)>), String> {
+fn read_frames(settings: &CaptureSettings, force: bool, previous: &mut HashMap<u32, FrameSamples>)
+    -> Result<(Vec<Frame>, Vec<(u32, FrameSamples)>), String> {
     let monitors = select_monitors(&settings.monitor)?;
     let mut changed = Vec::new();
     let mut new_previous = Vec::new();
@@ -276,11 +277,7 @@ fn read_frames(settings: &CaptureSettings, force: bool, previous: &mut HashMap<u
             settings.max_long_side,
         )
         .into_rgba8();
-        let raw = RawFrame {
-            width: rgba.width(),
-            height: rgba.height(),
-            rgba: rgba.as_raw().clone(),
-        };
+        let raw = FrameSamples::new(rgba.width(),rgba.height(),rgba.as_raw());
         let differs = previous.get(&monitor.id()).is_none_or(|last| {
             let diff = last.difference(&raw);
             diff > 0.0 && diff >= settings.dedup_threshold
@@ -500,6 +497,8 @@ pub fn stop_continuous(app: AppHandle) -> Result<(), String> {
     let state = app.state::<ContinuousState>();
     let _lifecycle = lock(&state.lifecycle)?;
     state.run.stop();
+    // A worker may be waiting for OS capture consent. Never block Stop on it.
+    if let Ok(mut previous)=state.previous.try_lock(){previous.clear();}
     Ok(())
 }
 pub fn discard_pending_context(app:&AppHandle)->Result<Vec<String>,String>{
@@ -507,6 +506,7 @@ pub fn discard_pending_context(app:&AppHandle)->Result<Vec<String>,String>{
     // Match capture_frames lock order and wait for the last native capture
     // commit before clearing context. STT barriers and active ACK stay intact.
     let _capture=lock(&state.capture)?;let _lifecycle=lock(&state.lifecycle)?;
+    lock(&state.previous)?.clear();
     let result=lock(&state.pending)?.discard_context();Ok(result)
 }
 
