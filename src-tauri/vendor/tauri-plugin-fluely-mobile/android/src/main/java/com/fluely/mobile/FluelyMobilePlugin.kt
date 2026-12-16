@@ -24,6 +24,7 @@ class FluelyMobilePlugin(private val activity: Activity) : Plugin(activity) {
     private fun statusObject() = JSObject().apply {
         put("microphone", ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
         put("overlay", Settings.canDrawOverlays(activity))
+        put("playback", FluelyCaptureService.instance?.playback == true)
         put("recording", FluelyCaptureService.instance?.recording == true)
         put("overlayVisible", FluelyCaptureService.instance?.overlayVisible == true)
     }
@@ -59,12 +60,41 @@ class FluelyMobilePlugin(private val activity: Activity) : Plugin(activity) {
             catch (failure: Exception) { activity.runOnUiThread { invoke.reject(failure.message ?: "Cannot finish recording") } }
         }.start()
     }
-    @Command fun captureScreen(invoke: Invoke) {
+    @Command fun dictate(invoke: Invoke) {
+        val intent = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        try { startActivityForResult(invoke,intent,"speechResult") }
+        catch (_: Exception) { invoke.reject("Install a speech recognizer on this device") }
+    }
+    @ActivityCallback fun speechResult(invoke: Invoke, result: ActivityResult) {
+        val text = result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (text.isNullOrBlank()) invoke.reject("No speech detected")
+        else invoke.resolve(JSObject().apply { put("text",text) })
+    }
+    @Command fun liveFrame(invoke: Invoke) {
+        val image = FluelyCaptureService.instance?.latest()
+        if(image == null) invoke.reject("Android screen sharing ended or stalled")
+        else invoke.resolve(JSObject().apply { put("imageBase64",image) })
+    }
+    @Command fun endVideo(invoke: Invoke) {
+        activity.runOnUiThread { FluelyCaptureService.instance?.endVideo(); invoke.resolve() }
+    }
+    @Command fun beginVideo(invoke: Invoke) { consent(invoke,"videoResult") }
+    @Command fun beginPlayback(invoke: Invoke) {
+        if(android.os.Build.VERSION.SDK_INT < 29){invoke.reject("System audio requires Android 10 or newer"); return}
+        consent(invoke,"playbackResult")
+    }
+    @Command fun captureScreen(invoke: Invoke) { consent(invoke,"screenResult") }
+    private fun consent(invoke: Invoke, callback: String) {
+        if (FluelyCaptureService.instance?.projecting == true) { invoke.reject("Stop current screen sharing first"); return }
         if (FluelyCaptureService.captureReply != null) { invoke.reject("A screen request is already pending"); return }
         val manager = activity.getSystemService(MediaProjectionManager::class.java)
-        startActivityForResult(invoke, manager.createScreenCaptureIntent(), "screenResult")
+        startActivityForResult(invoke, manager.createScreenCaptureIntent(), callback)
     }
-    @ActivityCallback fun screenResult(invoke: Invoke, result: ActivityResult) {
+    @ActivityCallback fun screenResult(invoke: Invoke, result: ActivityResult) { project(invoke,result,"still") }
+    @ActivityCallback fun videoResult(invoke: Invoke, result: ActivityResult) { project(invoke,result,"video") }
+    @ActivityCallback fun playbackResult(invoke: Invoke, result: ActivityResult) { project(invoke,result,"playback") }
+    private fun project(invoke: Invoke, result: ActivityResult, mode: String) {
         val consent = result.data
         if (result.resultCode != Activity.RESULT_OK || consent == null) { invoke.reject("Screen capture consent was declined"); return }
         if (FluelyCaptureService.captureReply != null) { invoke.reject("A screen request is already pending"); return }
@@ -73,7 +103,7 @@ class FluelyMobilePlugin(private val activity: Activity) : Plugin(activity) {
         } }
         FluelyCaptureService.captureReply = reply
         try {
-            ContextCompat.startForegroundService(activity, Intent(activity, FluelyCaptureService::class.java).setAction(FluelyCaptureService.SCREEN).putExtra("consent", consent).putExtra("resultCode", result.resultCode))
+            ContextCompat.startForegroundService(activity, Intent(activity, FluelyCaptureService::class.java).setAction(FluelyCaptureService.SCREEN).putExtra("mode",mode).putExtra("consent", consent).putExtra("resultCode", result.resultCode))
             Handler(Looper.getMainLooper()).postDelayed({ if (FluelyCaptureService.captureReply === reply) FluelyCaptureService.failCapture("Screen capture timed out") }, 15000)
         } catch (failure: Exception) { FluelyCaptureService.failCapture(failure.message ?: "Cannot start screen capture") }
     }

@@ -40,4 +40,4 @@ js("window.__TAURI_INTERNALS__.invoke('move_shell_window',"+json.dumps({'label':
 js("window.__TAURI_INTERNALS__.invoke('toggle_answer_interaction_window')")
 settled('false');policy(False)
 switch_tab(main['targetId'])
-print('local_wasm',js("(async()=>{const module=await import('/vad/ort-wasm-simd-threaded.mjs');const response=await fetch('/vad/ort-wasm-simd-threaded.wasm');if(!response.ok)throw Error('WASM asset missing');await WebAssembly.compile(await response.arrayBuffer());return typeof module.default==='function';})()"))
+# Speech capture and activity detection run in native code.

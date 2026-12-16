@@ -158,22 +158,22 @@ pub fn update_capture_settings(app: AppHandle, settings: CaptureSettings) -> Res
     Ok(())
 }
 
-fn downscale(img: &image::DynamicImage, limit: u32) -> image::DynamicImage {
+fn downscale(img: image::DynamicImage, limit: u32) -> image::DynamicImage {
     let (width, height) = img.dimensions();
     let long = width.max(height);
     if long <= limit {
-        return img.clone();
+        return img;
     }
     let scale = limit as f32 / long as f32;
     img.resize(
         (width as f32 * scale).max(1.0) as u32,
         (height as f32 * scale).max(1.0) as u32,
-        image::imageops::FilterType::Lanczos3,
+        image::imageops::FilterType::Triangle,
     )
 }
 
 fn encode_jpeg(img: &image::RgbaImage, quality: u8) -> Result<Vec<u8>, String> {
-    let rgb = image::DynamicImage::ImageRgba8(img.clone()).to_rgb8();
+    let rgb: image::RgbImage = image::buffer::ConvertBuffer::convert(img);
     let mut bytes = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, quality)
         .write_image(
@@ -184,6 +184,25 @@ fn encode_jpeg(img: &image::RgbaImage, quality: u8) -> Result<Vec<u8>, String> {
         )
         .map_err(|error| format!("JPEG encode failed: {error}"))?;
     Ok(bytes)
+}
+
+/// A live session pins one display, never silently expands to all screens.
+pub fn live_frame(app:&AppHandle, monitor:&str) -> Result<String,String> {
+    crate::sleep::ensure_awake(app)?;
+    let state=app.state::<ContinuousState>();
+    let _capture=lock(&state.capture)?;
+    let screen=select_monitors(monitor)?.remove(0);
+    let image=screen.capture_image().map_err(|e|format!("Screen capture: {e}"))?;
+    let rgb=image::DynamicImage::ImageRgba8(image).thumbnail(1280,1280).to_rgb8();
+    let mut jpeg=Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg,78)
+        .encode_image(&rgb).map_err(|e|e.to_string())?;
+    crate::sleep::ensure_awake(app)?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(jpeg))
+}
+pub fn live_monitor(app:&AppHandle)->Result<String,String>{
+    let setting=get_capture_settings(app.clone())?.monitor;
+    Ok(select_monitors(if setting=="all" {"primary"} else {&setting})?[0].id().to_string())
 }
 
 fn select_monitors(setting: &str) -> Result<Vec<Monitor>, String> {
@@ -253,10 +272,10 @@ fn read_frames(settings: &CaptureSettings, force: bool, previous: &mut HashMap<u
             .capture_image()
             .map_err(|error| format!("Capture monitor {}: {error}", monitor.id()))?;
         let rgba = downscale(
-            &image::DynamicImage::ImageRgba8(image),
+            image::DynamicImage::ImageRgba8(image),
             settings.max_long_side,
         )
-        .to_rgba8();
+        .into_rgba8();
         let raw = RawFrame {
             width: rgba.width(),
             height: rgba.height(),
@@ -296,7 +315,7 @@ pub fn continuous_add_question(app: AppHandle, question: String, client_id:Optio
             let mut reader=image::ImageReader::new(std::io::Cursor::new(raw)).with_guessed_format().map_err(|_|"Invalid attached image")?;
             let mut limits=image::Limits::default();limits.max_image_width=Some(16384);limits.max_image_height=Some(16384);limits.max_alloc=Some(128*1024*1024);reader.limits(limits);
             let image=reader.decode().map_err(|_|"Invalid attached image or image dimensions exceed the decoding limit")?;
-            let image=downscale(&image,settings.max_long_side).to_rgba8();
+            let image=downscale(image,settings.max_long_side).into_rgba8();
             frames.push(Frame{monitor:"attachment".into(),width:image.width(),height:image.height(),
                 jpeg_base64:base64::engine::general_purpose::STANDARD.encode(encode_jpeg(&image,settings.jpeg_quality)?)});
         }
@@ -548,7 +567,7 @@ mod tests {
 
     #[test]
     fn downscale_preserves_aspect_ratio() {
-        let scaled = downscale(&image::DynamicImage::new_rgba8(2000, 1000), 1024);
+        let scaled = downscale(image::DynamicImage::new_rgba8(2000, 1000), 1024);
         assert_eq!(scaled.dimensions(), (1024, 512));
     }
 }

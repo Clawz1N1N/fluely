@@ -1030,6 +1030,7 @@ fn set_editing_policy_on_main_thread<R: Runtime>(
 }
 
 fn hide_answer<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    crate::live::cancel(app);
     set_editing_policy(app, false)?;
     app.get_webview_window("answer")
         .ok_or_else(|| "Answer window is unavailable".to_string())?

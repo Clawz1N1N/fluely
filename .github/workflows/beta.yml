@@ -12,8 +12,9 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-24.04, target: linux-x64, bundle: deb }
-          - { os: macos-15, target: macos-arm64, bundle: app }
+          - { os: macos-latest, target: macos-arm64, bundle: app }
           - { os: ubuntu-24.04, target: android-arm64, bundle: apk }
+          - { os: macos-15-intel, target: macos-x64, bundle: app }
           - { os: windows-2022, target: windows-x64, bundle: "nsis,msi" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
@@ -57,19 +58,19 @@ jobs:
           mkdir -p artifacts
           cp src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk artifacts/Fluely_android-arm64-unsigned.apk
       - if: matrix.bundle != 'apk'
-        run: npx --no-install tauri build --ci --bundles ${{ matrix.bundle }}
+        run: node scripts/tauri.mjs build --ci --bundles ${{ matrix.bundle }}
       - if: matrix.target == 'linux-x64'
         run: |
           mkdir -p artifacts
           cp src-tauri/target/release/bundle/deb/*.deb artifacts/
           dpkg-deb --info artifacts/*.deb
-      - if: matrix.target == 'macos-arm64'
+      - if: matrix.bundle == 'app'
         run: |
           mkdir -p artifacts
           app=src-tauri/target/release/bundle/macos/Fluely.app
           codesign --force --deep --sign - --entitlements src-tauri/entitlements.plist "$app"
           codesign --verify --deep --strict "$app"
-          ditto -c -k --keepParent "$app" artifacts/Fluely_macos-arm64.app.zip
+          ditto -c -k --keepParent "$app" artifacts/Fluely_${{ matrix.target }}.app.zip
       - if: matrix.target == 'windows-x64'
         shell: pwsh
         run: |

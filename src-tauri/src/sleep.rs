@@ -150,6 +150,7 @@ pub async fn set_sleep_mode(app: AppHandle, sleeping: bool) -> Result<String, St
             .ok_or("Sleep transition counter exhausted")?;
         state.transitioning.store(true, Ordering::SeqCst);
         let previous = state.sleeping.swap(sleeping, Ordering::SeqCst);
+        if sleeping { crate::live::cancel(&app); }
         state.epoch.store(epoch, Ordering::SeqCst);
         let result = (|| -> Result<(), String> {
             if sleeping {

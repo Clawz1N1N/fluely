@@ -2,6 +2,7 @@
 #[cfg(desktop)]
 mod capture;
 mod app_paths;
+mod live;
 #[cfg(desktop)]
 mod startup;
 mod db;
@@ -140,6 +141,7 @@ fn run_desktop() {
                 .add_migrations("sqlite:pluely.db", db::migrations())
                 .build(),
         )
+        .manage(live::LiveState::default())
         .manage(AudioState::default())
         .manage(local_engines::LocalEngineState::default())
         .manage(microphone::MicrophoneState::default())
@@ -167,6 +169,7 @@ fn run_desktop() {
         .plugin(tauri_plugin_keychain::init())
         .plugin(tauri_plugin_shell::init()) // Add shell plugin
         .invoke_handler(tauri::generate_handler![
+            live::start_live,live::stop_live,live::ask_live,
             locale::get_system_locale,
             app_icon::get_app_icon_status,
             document_files::convert_legacy_document,

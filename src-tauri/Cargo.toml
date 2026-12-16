@@ -21,6 +21,14 @@ edition = "2021"
 name = "fluely_lib"
 crate-type = ["rlib", "cdylib", "staticlib"]
 
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.release]
+strip = "symbols"
+opt-level = 2
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 dotenv = "0.15"
@@ -36,7 +44,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 ring = "0.17"
 flate2 = "1"
 tar = "0.4"
-image = "0.25.6"
+image = {version="0.25.6", default-features=false, features=["png","jpeg","ico","gif","webp","bmp"]}
 base64 = "0.22"
 hound = "3.5.1"
 tokio = { version = "1.0", features = ["full"] }
@@ -51,7 +59,7 @@ tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-shell = "2.3.1"
-xcap = "0.0.12"
+xcap = { path = "vendor/xcap" }
 cpal = "0.15.3"
 rodio = { version = "0.20", default-features = false, features = ["wav", "mp3", "vorbis", "flac"] }
 ringbuf = "0.4.8"
