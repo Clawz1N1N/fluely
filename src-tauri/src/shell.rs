@@ -236,6 +236,10 @@ fn is_shell_label(label: &str) -> bool {
     label == "answer" || label == "status" || label.starts_with("strip-") || label.starts_with("button-") || label.starts_with("panel-")
 }
 
+pub(crate) fn shell_hidden<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.state::<ShellState>().hidden.load(Ordering::SeqCst)
+}
+
 pub fn shell_axis(label: &str) -> &'static str {
     if matches!(label, "strip-left" | "strip-right") { "x" }
     else if matches!(label, "strip-top" | "strip-bottom") { "y" }
@@ -364,7 +368,7 @@ fn run_shell_policy_on_main_thread<R: Runtime>(
         .map_err(|e| format!("Receive shell policy result: {e}"))?
 }
 
-fn apply_window_policy<R: Runtime>(app: &AppHandle<R>, label: &str) -> Result<(), String> {
+pub(crate) fn apply_window_policy<R: Runtime>(app: &AppHandle<R>, label: &str) -> Result<(), String> {
     let label = label.to_string();
     run_shell_policy_on_main_thread(app, move |app| {
         if label=="answer" {
@@ -374,7 +378,7 @@ fn apply_window_policy<R: Runtime>(app: &AppHandle<R>, label: &str) -> Result<()
                 window.set_resizable(editing).map_err(|e|e.to_string())?;
             }
         }
-        if label=="status" {
+        if label=="status" || label.starts_with("screen-marks-") {
             if let Some(window)=app.get_webview_window(&label){window.set_ignore_cursor_events(true).map_err(|e|e.to_string())?;}
         }
         #[cfg(target_os = "windows")]
@@ -686,7 +690,7 @@ fn toggle_shell_visibility_locked<R: Runtime>(app: &AppHandle<R>) -> Result<(), 
     for (label, window) in app.webview_windows() {
         if label=="main" { continue; }
         if hide { window.hide().map_err(|e| e.to_string())?; }
-        else if state.hidden_windows.lock().map_err(|e|e.to_string())?.contains(&label) {
+        else if state.hidden_windows.lock().map_err(|e|e.to_string())?.contains(&label) || crate::screen_marks::has_marks(app, &label) {
             if is_shell_label(&label){apply_window_policy(app, &label)?;}
             window.show().map_err(|e| e.to_string())?;
             if label=="dashboard"{crate::window::apply_dashboard_policy(&window)?;}

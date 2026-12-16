@@ -11,28 +11,46 @@ export function ConversationText({entry,isStreaming=false}:{entry:ConversationEn
 }
 export function ChatPanels({snapshot}:{snapshot:ServiceSnapshot}){
   const {language}=useI18n();
-  const transcript=transcriptEntries(snapshot.session??null),conversation=conversationEntries(snapshot);
-  const transcriptRef=useRef<HTMLElement>(null),conversationRef=useRef<HTMLElement>(null);
-  const followingTranscript=useRef(true),followingConversation=useRef(true);
-  useEffect(()=>{if(followingTranscript.current&&transcriptRef.current)transcriptRef.current.scrollTop=transcriptRef.current.scrollHeight;},[transcript.length]);
+  const conversation=conversationEntries(snapshot);
+  const conversationRef=useRef<HTMLElement>(null);
+  const followingConversation=useRef(true);
   useEffect(()=>{if(followingConversation.current&&conversationRef.current)conversationRef.current.scrollTop=conversationRef.current.scrollHeight;},[conversation.length,snapshot.main,snapshot.side,snapshot.speak]);
   const time=(timestamp?:number)=>timestamp&&Number.isFinite(timestamp)?new Intl.DateTimeFormat(language,{hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(new Date(timestamp)):null;
-  return <div className="grid min-h-0 flex-1 grid-cols-2 gap-2 p-2" data-chat-panels>
-    <section ref={transcriptRef} onScroll={event=>{const node=event.currentTarget;followingTranscript.current=node.scrollHeight-node.scrollTop-node.clientHeight<40;}} aria-label={t('Transcript')} className="min-w-0 overflow-auto rounded border border-white/15 p-2">
-      <h2 className="sticky top-0 mb-2 text-[10px] uppercase text-white/60">{t('Transcript')}</h2>
-      {!transcript.length&&<p className="text-xs text-white/40">{t('Recognized speech will appear here.')}</p>}
-      {transcript.map(event=><div key={event.id} className="mb-3 text-sm">
-        <p className="mb-0.5 flex flex-wrap gap-2 text-[10px] text-white/50">{time(event.timestamp)&&<time dateTime={new Date(event.timestamp).toISOString()}>{time(event.timestamp)}</time>}{event.speaker&&<span>{event.speaker}</span>}{event.channel&&<span>{event.channel==='[mic]'?t('Microphone'):event.channel==='[system]'?t('System audio'):event.channel}</span>}</p>
-        <p className="whitespace-pre-wrap break-words">{event.text}</p>
-      </div>)}
-    </section>
-    <section ref={conversationRef} onScroll={event=>{const node=event.currentTarget;followingConversation.current=node.scrollHeight-node.scrollTop-node.clientHeight<40;}} aria-label={t('Conversation')} className="min-w-0 overflow-auto rounded border border-white/15 p-2">
+  return <div className="flex min-h-0 flex-1 p-2" data-chat-panels>
+    <section ref={conversationRef} onScroll={event=>{const node=event.currentTarget;followingConversation.current=node.scrollHeight-node.scrollTop-node.clientHeight<40;}} aria-label={t('Conversation')} className="min-w-0 flex-1 overflow-auto rounded border border-white/15 p-2">
       <h2 className="sticky top-0 mb-2 text-[10px] uppercase text-white/60">{t('Conversation')}</h2>
       {!conversation.length&&<p className="text-xs text-white/40">{t('Your questions and answers will appear here.')}</p>}
       {conversation.map(entry=><article key={entry.id} className="mb-3 break-words border-b border-white/10 pb-2 text-sm"><p className="mb-1 text-[10px] text-white/50">{entry.role==='user'?t('You'):'Fluely'}{time(entry.timestamp)&&` · ${time(entry.timestamp)}`}</p><ConversationText entry={entry} isStreaming={snapshot.busy&&entry.id==='live-answer'}/></article>)}
     </section>
   </div>;
 }
+function TranscriptStream({snapshot,channel,label}:{snapshot:ServiceSnapshot;channel:'mic'|'system';label:string}){
+  const {language}=useI18n();
+  const entries=transcriptEntries(snapshot.session).filter(event=>event.channel===channel||event.channel==='['+channel+']');
+  const pane=useRef<HTMLDivElement>(null);
+  const follow=useRef(true);
+  useEffect(()=>{if(follow.current&&pane.current)pane.current.scrollTop=pane.current.scrollHeight;},[entries.length,entries[entries.length-1]?.id,snapshot.sessionRevision]);
+  const formatTime=new Intl.DateTimeFormat(language,{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  return <section className="min-w-0 rounded border border-white/15" aria-label={label}>
+    <h2 className="border-b border-white/10 px-2 py-1 text-[10px] font-medium text-white/70">{label}</h2>
+    <div ref={pane} className="h-14 overflow-auto px-2 py-1 text-xs" onScroll={event=>{
+      const element=event.currentTarget; follow.current=element.scrollHeight-element.clientHeight-element.scrollTop<20;
+    }}>
+      {!entries.length&&<p className="text-white/40">{t('Recognized speech will appear here.')}</p>}
+      {entries.map(event=><p key={event.id} className="mb-1 whitespace-pre-wrap break-words">
+        <span className="mr-1 text-[10px] text-white/55">{Number.isFinite(event.timestamp)?formatTime.format(event.timestamp):''}{event.speaker?' · '+event.speaker:''}</span>{event.text}
+      </p>)}
+    </div>
+  </section>;
+}
+
+export function TranscriptStreams({snapshot}:{snapshot:ServiceSnapshot}){
+  return <div className="grid shrink-0 grid-cols-2 gap-2 px-2" aria-label={t('Transcript')}>
+    <TranscriptStream snapshot={snapshot} channel="mic" label={t('Microphone')}/>
+    <TranscriptStream snapshot={snapshot} channel="system" label={t('System audio')}/>
+  </div>;
+}
+
 export function AudioMeters({microphone,system}:{microphone:number;system:number}){
   const clamp=(level:number)=>Number.isFinite(level)?Math.max(0,Math.min(1,level)):0;
   return <div className="flex shrink-0 items-center justify-center gap-5 px-3 pb-1" aria-label={t('Live input volume')}>

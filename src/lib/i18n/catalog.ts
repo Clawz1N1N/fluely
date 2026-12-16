@@ -5,6 +5,29 @@ export const catalog: Record<string, Translations> = Object.create(null);
 
 // English and Ukrainian sources are aliases so older UI components share one catalog.
 const rows = String.raw`
+The model returned no answer or valid screen annotations.|Модель не повернула відповіді або коректних позначок екрана.|Модель не вернула ответ или корректные пометки экрана.
+Subscription access|Доступ за підпискою|Доступ по подписке
+Use your account quota through the official Codex or Antigravity CLI. Claude subscription sign-in is unavailable in Fluely.|Використовуйте квоту облікового запису через офіційний Codex або Antigravity CLI. Вхід за підпискою Claude у Fluely недоступний.|Используйте квоту аккаунта через официальный Codex или Antigravity CLI. Вход по подписке Claude в Fluely недоступен.
+Use Google subscription|Використовувати підписку Google|Использовать подписку Google
+Google subscription active|Підписку Google вибрано|Подписка Google выбрана
+Install Google Antigravity CLI 1.5.22 or later and sign in there with your Google account.|Встановіть Google Antigravity CLI 1.5.22 або новіший і увійдіть у ньому через обліковий запис Google.|Установите Google Antigravity CLI 1.5.22 или новее и войдите в нём через аккаунт Google.
+Sign in to Antigravity with your Google account and verify agy usage first.|Увійдіть в Antigravity через Google і спочатку перевірте квоту командою agy usage.|Войдите в Antigravity через Google и сначала проверьте квоту командой agy usage.
+Use configured providers|Використовувати налаштованих провайдерів|Использовать настроенных провайдеров
+Use ChatGPT subscription|Використовувати підписку ChatGPT|Использовать подписку ChatGPT
+Sign in with ChatGPT|Увійти через ChatGPT|Войти через ChatGPT
+ChatGPT subscription active|Підписку ChatGPT вибрано|Подписка ChatGPT выбрана
+Sign in with ChatGPT in AI settings first.|Спочатку увійдіть через ChatGPT у налаштуваннях ШІ.|Сначала войдите через ChatGPT в настройках ИИ.
+Install the official Codex CLI to use a ChatGPT subscription.|Встановіть офіційний Codex CLI, щоб використовувати підписку ChatGPT.|Установите официальный Codex CLI для использования подписки ChatGPT.
+Send transcript now|Надіслати транскрипцію зараз|Отправить транскрипцию сейчас
+Send screenshot now|Надіслати знімок зараз|Отправить снимок сейчас
+Send the queued microphone and system transcripts immediately|Одразу надіслати накопичений текст з мікрофона й системного аудіо|Сразу отправить накопленный текст с микрофона и системного аудио
+Take a fresh screenshot and send it immediately|Зробити новий знімок і одразу надіслати його|Сделать новый снимок и сразу отправить его
+Screen annotations|Позначки на екрані|Пометки на экране
+Clear annotations|Очистити позначки|Очистить пометки
+Allow AI screenshots|Дозволити ШІ зробити знімок|Разрешить ИИ сделать снимок
+Screen capture was cancelled.|Захоплення екрана скасовано.|Захват экрана отменён.
+No screen image is available.|Зображення екрана недоступне.|Изображение экрана недоступно.
+Screen capture is not available for this reply.|Для цієї відповіді знімок недоступний.|Для этого ответа снимок недоступен.
 Models in this account share one saved API key. Edit model IDs and names, or add models below.|Моделі цього облікового запису використовують один збережений API-ключ. Змінюйте ідентифікатори й назви або додавайте моделі нижче.|Модели этой учётной записи используют один сохранённый API-ключ. Меняйте идентификаторы и названия или добавляйте модели ниже.
 A key is saved securely for this account. Leave this field blank to keep it; enter a new key only to replace it.|Ключ цього облікового запису збережено в захищеному сховищі. Залиште поле порожнім, щоб зберегти його; введіть новий ключ лише для заміни.|Ключ этой учётной записи сохранён в защищённом хранилище. Оставьте поле пустым, чтобы сохранить его; введите новый ключ только для замены.
 Or add a model ID manually below.|Або додайте ідентифікатор моделі вручну нижче.|Или добавьте идентификатор модели вручную ниже.

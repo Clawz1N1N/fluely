@@ -6,6 +6,7 @@ import "./global.css";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import AppRoutes from "./routes";
 import ServiceRuntime from './components/ServiceRuntime';
+import {ScreenMarksWindow} from './components/Shell/ScreenMarksWindow';
 const MobileApp = React.lazy(()=>import('./components/MobileApp'));
 
 const currentWindow = getCurrentWindow();
@@ -20,6 +21,9 @@ if (/Android/i.test(navigator.userAgent)) {
   );
 } else if (windowLabel === 'main') {
   ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(<ServiceRuntime />);
+} else if (windowLabel.startsWith('screen-marks-')) {
+  document.documentElement.dataset.overlayShell='true';
+  ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(<ScreenMarksWindow />);
 } else if (
   windowLabel.startsWith("strip-") ||
   windowLabel.startsWith("button-") ||

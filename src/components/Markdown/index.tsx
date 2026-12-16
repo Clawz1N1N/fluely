@@ -8,6 +8,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 interface MarkdownRendererProps {
   children: string;
   isStreaming?: boolean;
+  passive?: boolean;
 }
 
 // Preserve Streamdown's GFM/CJK plugins while enabling the usual inline syntax.
@@ -64,15 +65,16 @@ export function normalizeMathDelimiters(markdown: string): string {
 export function Markdown({
   children,
   isStreaming = false,
+  passive = false,
 }: MarkdownRendererProps) {
   return (
     <Streamdown
       isAnimating={isStreaming}
       shikiTheme={["github-light", "github-dark"]}
-      components={COMPONENTS as any}
+      components={(passive ? PASSIVE_COMPONENTS : COMPONENTS) as any}
       remarkPlugins={REMARK_PLUGINS}
       rehypePlugins={REHYPE_PLUGINS as any}
-      controls={{
+      controls={passive ? {table:false, code:false, mermaid:false} : {
         table: true,
         code: true,
         mermaid: {
@@ -87,6 +89,11 @@ export function Markdown({
     </Streamdown>
   );
 }
+
+const PASSIVE_COMPONENTS = {
+  a: ({children}: React.PropsWithChildren) => <span>{children}</span>,
+  img: () => null,
+};
 
 const COMPONENTS = {
   a: ({ children, href, ...props }: any) => {

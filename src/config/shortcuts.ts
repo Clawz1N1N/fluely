@@ -92,6 +92,16 @@ export const DEFAULT_SHORTCUT_ACTIONS: ShortcutAction[] = [
     },
   },
   {
+    id: 'send_transcript', name: 'Send transcript now',
+    description: 'Send the queued microphone and system transcripts immediately',
+    defaultKey: {macos:'cmd+alt+1',windows:'ctrl+alt+1',linux:'ctrl+alt+1'},
+  },
+  {
+    id: 'send_screen', name: 'Send screenshot now',
+    description: 'Take a fresh screenshot and send it immediately',
+    defaultKey: {macos:'cmd+alt+2',windows:'ctrl+alt+2',linux:'ctrl+alt+2'},
+  },
+  {
     id: "tts_toggle",
     name: "TTS Toggle",
     description: "Enable/disable text-to-speech entirely",

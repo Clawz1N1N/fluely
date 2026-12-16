@@ -1,6 +1,6 @@
 [package]
 name = "fluely"
-version = "0.2.3"
+version = "0.2.4"
 description = "Configurable desktop AI overlay with local and cloud models, speech and screen vision"
 authors = ["Clawz1N1N", "Srikanth Nani <mail@srikanthnani.com>"]
 license = "GPL-3.0"
@@ -46,6 +46,7 @@ anyhow = "1.0"
 tracing = "0.1"
 tauri-plugin-sql = { version = "2", features = ["sqlite"] }
 sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio"] }
+tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-global-shortcut = "2"

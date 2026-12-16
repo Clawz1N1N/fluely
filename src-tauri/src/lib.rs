@@ -17,6 +17,10 @@ mod shell_store;
 #[cfg(desktop)]
 mod continuous;
 #[cfg(desktop)]
+mod screen_marks;
+#[cfg(desktop)]
+mod subscription;
+#[cfg(desktop)]
 mod vision;
 #[cfg(desktop)]
 mod sleep;
@@ -152,6 +156,8 @@ fn run_desktop() {
         .manage(shortcuts::MoveWindowState::default())
         .manage(shell::ShellState::default())
         .manage(continuous::ContinuousState::default())
+        .manage(screen_marks::ScreenMarksState::default())
+        .manage(subscription::SubscriptionState::default())
         .manage(vision::VisionState::default())
         .manage(providers::ProvidersState::default())
         .manage(chat_preferences::ChatPreferencesState::default())
@@ -260,6 +266,16 @@ fn run_desktop() {
             continuous::stop_continuous,
             continuous::continuous_request_done,
             continuous::capture_now,
+            continuous::capture_for_answer,
+            continuous::send_audio_context,
+            continuous::send_screen_context,
+            screen_marks::set_screen_marks,
+            screen_marks::get_screen_marks,
+            subscription::chatgpt_subscription_status,
+            subscription::sign_in_chatgpt_subscription,
+            subscription::ask_chatgpt_subscription,
+            subscription::google_subscription_status,
+            subscription::ask_google_subscription,
             continuous::flush_continuous,
             continuous::continuous_set_audio_pending,
             vision::get_vision_settings,

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import {ChatPanels, AudioMeters} from '../src/components/Shell/ChatPanels.tsx';
+import {ChatPanels, AudioMeters, TranscriptStreams} from '../src/components/Shell/ChatPanels.tsx';
 import {conversationEntries, transcriptEntries} from '../src/components/Shell/chat-presentation.ts';
 import {INITIAL_SERVICE_STATE} from '../src/lib/overlay/contracts.ts';
 import {setLanguage} from '../src/lib/i18n/index.ts';
@@ -13,10 +13,17 @@ const session={id:'session-1',title:'Meeting',created_at:1,updated_at:2,events:[
   {id:'q',kind:'question',text:'What next?',timestamp:1001},
   {id:'a',kind:'answer',text:'Important\n\nDetails\n\nSpoken',main:'Important',side:'Details',speak:'Spoken',timestamp:1002,request_id:1},
 ]};
-test('two chat panels combine answer channels and preserve actual transcript metadata',()=>{
+test('the chat combines answer channels and renders distinct transcript streams beneath it',()=>{
   setLanguage('en');
   const html=renderToStaticMarkup(React.createElement(ChatPanels,{snapshot:{...INITIAL_SERVICE_STATE,session}}));
-  assert.match(html,/Transcript/);assert.match(html,/Conversation/);assert.match(html,/Alex/);assert.match(html,/Actual words/);
+  assert.match(html,/Conversation/);assert.doesNotMatch(html,/Actual words/);
+  const snapshot={...INITIAL_SERVICE_STATE,session:{...session,events:[...session.events,
+    {id:'mic',kind:'transcript',text:'Microphone words',timestamp:1003,channel:'[mic]'}]}};
+  const transcript=renderToStaticMarkup(React.createElement(TranscriptStreams,{snapshot}));
+  const microphone=transcript.match(/<section[^>]+aria-label="Microphone">[\s\S]*?<\/section>/)?.[0];
+  const system=transcript.match(/<section[^>]+aria-label="System audio">[\s\S]*?<\/section>/)?.[0];
+  assert.match(microphone??'',/Microphone words/);assert.doesNotMatch(microphone??'',/Actual words/);
+  assert.match(system??'',/Alex/);assert.match(system??'',/Actual words/);assert.doesNotMatch(system??'',/Microphone words/);
   // Markdown parses on mount; assert its model separately from the SSR panel structure.
   assert.deepEqual(conversationEntries({...INITIAL_SERVICE_STATE,session}).map(entry=>entry.text),['What next?','Important\n\nDetails\n\nSpoken']);
   assert.match(html,/font-semibold/);assert.doesNotMatch(html,/MAIN|SIDE|SPEAK|<details/);

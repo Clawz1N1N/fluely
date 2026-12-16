@@ -1,5 +1,8 @@
 //! The production batching and raw-frame comparison core. No native dependencies.
-use std::time::{Duration, Instant};
+use std::{collections::VecDeque, time::{Duration, Instant}};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DispatchKind { Combined, Audio, Screen }
 
 pub fn capture_due(mode: &str, elapsed: Duration, interval: u64) -> bool {
     matches!(mode, "interval" | "after_speech") && elapsed >= Duration::from_secs(interval.max(2))
@@ -77,6 +80,7 @@ pub struct Dispatch<F, T> {
     pub request_id: u64,
     pub frames: Vec<F>,
     attachment_count:usize,
+    kind: DispatchKind,
     pub transcript: Vec<T>,
     pub questions: Vec<String>,
     pub client_ids: Vec<String>,
@@ -92,6 +96,7 @@ pub struct BatchQueue<F, T> {
     in_flight: Option<u64>,
     next_request_id: u64,
     audio_pending: usize,
+    forced: VecDeque<DispatchKind>,
 }
 
 impl<F, T> Default for BatchQueue<F, T> {
@@ -106,6 +111,7 @@ impl<F, T> Default for BatchQueue<F, T> {
             in_flight: None,
             next_request_id: 1,
             audio_pending: 0,
+            forced: VecDeque::new(),
         }
     }
 }
@@ -117,6 +123,7 @@ impl<F, T> BatchQueue<F, T> {
         self.transcript.clear();
         self.questions.clear();
         self.first_pending = None;
+        self.forced.clear();
         // Keep in_flight, next_request_id and audio_pending: their owners still
         // acknowledge/release exactly once after the transition cancels them.
         std::mem::take(&mut self.client_ids)
@@ -133,6 +140,12 @@ impl<F, T> BatchQueue<F, T> {
         self.frames.extend(items);
         self.frames
             .drain(..self.frames.len().saturating_sub(limit.max(1)));
+    }
+    pub fn force_screen(&mut self, frames: Vec<F>, max_frames: usize, now: Instant) {
+        if frames.is_empty() { return; }
+        self.frames.clear();
+        self.frames(frames, max_frames, now);
+        self.force(DispatchKind::Screen);
     }
     pub fn transcript(&mut self, item: T, now: Instant) {
         self.mark_pending(now);
@@ -177,22 +190,56 @@ impl<F, T> BatchQueue<F, T> {
             self.client_ids.push(id);
         }
     }
-    pub fn dispatch(&mut self) -> Option<Dispatch<F, T>> {
-        if self.in_flight.is_some() || self.audio_pending > 0 || self.first_pending.is_none() {
-            return None;
+    pub fn force(&mut self, kind: DispatchKind) {
+        let available = match kind {
+            DispatchKind::Audio => self.audio_pending > 0 || !self.transcript.is_empty(),
+            DispatchKind::Screen => !self.frames.is_empty(),
+            DispatchKind::Combined => false,
+        };
+        if available && !self.forced.contains(&kind) { self.forced.push_back(kind); }
+    }
+    #[cfg(test)]
+    pub fn dispatch(&mut self) -> Option<Dispatch<F, T>> { self.dispatch_with_policy(true) }
+
+    pub fn dispatch_with_policy(&mut self, include_automatic: bool) -> Option<Dispatch<F,T>> {
+        if self.in_flight.is_some() { return None; }
+        let mut forced_index = None;
+        self.forced.retain(|kind| match kind {
+            DispatchKind::Audio => self.audio_pending > 0 || !self.transcript.is_empty(),
+            DispatchKind::Screen => !self.frames.is_empty(),
+            DispatchKind::Combined => false,
+        });
+        for (index, kind) in self.forced.iter().enumerate() {
+            if *kind == DispatchKind::Screen || !self.transcript.is_empty() {
+                forced_index = Some(index);
+                break;
+            }
         }
+        let kind = if let Some(index) = forced_index {
+            self.forced.remove(index)?
+        } else if (include_automatic || !self.questions.is_empty())
+            && self.audio_pending == 0 && self.first_pending.is_some() {
+            DispatchKind::Combined
+        } else { return None };
         let id = self.next_request_id;
         self.next_request_id = self.next_request_id.checked_add(1)?;
         self.in_flight = Some(id);
-        self.first_pending = None;
-        let attachment_count=self.attachments.len();let mut frames=std::mem::take(&mut self.frames);frames.append(&mut self.attachments);
-        Some(Dispatch {
-            request_id: id,
-            frames,attachment_count,
-            transcript: std::mem::take(&mut self.transcript),
-            questions: std::mem::take(&mut self.questions),
-            client_ids: std::mem::take(&mut self.client_ids),
-        })
+        let mut batch = Dispatch {
+            request_id: id, kind, frames: vec![], attachment_count: 0,
+            transcript: vec![], questions: vec![], client_ids: vec![],
+        };
+        if kind != DispatchKind::Audio { batch.frames = std::mem::take(&mut self.frames); }
+        if kind != DispatchKind::Screen { batch.transcript = std::mem::take(&mut self.transcript); }
+        if kind == DispatchKind::Combined {
+            batch.attachment_count = self.attachments.len();
+            batch.frames.append(&mut self.attachments);
+            batch.questions = std::mem::take(&mut self.questions);
+            batch.client_ids = std::mem::take(&mut self.client_ids);
+        }
+        if self.frames.is_empty() && self.transcript.is_empty() && self.questions.is_empty() {
+            self.first_pending = None;
+        }
+        Some(batch)
     }
     pub fn acknowledge(&mut self, id: u64) -> Result<(), String> {
         if self.in_flight != Some(id) {
@@ -204,12 +251,18 @@ impl<F, T> BatchQueue<F, T> {
     // Caller holds its queue lock across emission and rollback.
     pub fn restore(&mut self, mut batch: Dispatch<F, T>, now: Instant) {
         self.in_flight = None;
-        self.attachments=batch.frames.split_off(batch.frames.len().saturating_sub(batch.attachment_count));
-        self.frames = batch.frames;
-        self.transcript = batch.transcript;
-        self.questions = batch.questions;
-        self.client_ids = batch.client_ids;
-        self.first_pending = Some(now);
+        if batch.kind != DispatchKind::Audio {
+            if batch.kind == DispatchKind::Combined {
+                self.attachments = batch.frames.split_off(batch.frames.len() - batch.attachment_count);
+            }
+            self.frames = batch.frames;
+        }
+        if batch.kind != DispatchKind::Screen { self.transcript = batch.transcript; }
+        if batch.kind == DispatchKind::Combined {
+            self.questions = batch.questions;
+            self.client_ids = batch.client_ids;
+        } else { self.forced.push_front(batch.kind); }
+        self.mark_pending(now);
     }
     pub fn max_wait_elapsed(&self, now: Instant, wait: Duration) -> bool {
         self.first_pending
@@ -258,6 +311,39 @@ mod tests {
         assert!(run.is_active(fresh));
         assert!(!run.is_active(old));
         assert!(fresh > old);
+    }
+
+    #[test]
+    fn forced_screen_dispatch_keeps_transcript_until_its_own_request() {
+        let now = Instant::now();
+        let mut queue = BatchQueue::default();
+        queue.frames(vec![1], 3, now);
+        queue.audio(true).unwrap();
+        queue.force(DispatchKind::Audio);
+        queue.force(DispatchKind::Screen);
+        assert!(queue.dispatch_with_policy(false).is_some_and(|batch| {
+            assert_eq!(batch.frames, [1]);
+            assert!(batch.transcript.is_empty());
+            queue.acknowledge(batch.request_id).is_ok()
+        }));
+        assert!(queue.dispatch_with_policy(false).is_none());
+        queue.transcript("mic", now);
+        let audio = queue.dispatch_with_policy(false).unwrap();
+        assert_eq!(audio.transcript, ["mic"]);
+        queue.audio(false).unwrap();
+        assert!(audio.frames.is_empty());
+    }
+
+    #[test]
+    fn automatic_transcript_waits_but_explicit_questions_do_not() {
+        let now = Instant::now();
+        let mut queue: BatchQueue<(), _> = BatchQueue::default();
+        queue.transcript("mic", now);
+        assert!(queue.dispatch_with_policy(false).is_none());
+        queue.question("question".into(), now).unwrap();
+        let batch = queue.dispatch_with_policy(false).unwrap();
+        assert_eq!(batch.questions, ["question"]);
+        assert_eq!(batch.transcript, ["mic"]);
     }
 
     #[test]

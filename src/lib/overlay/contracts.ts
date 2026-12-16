@@ -7,6 +7,7 @@ import type {ContextUsage} from './context-budget';
 export type UiMode = 'sidestrips' | 'topbottomstrips' | 'buttons' | 'custom';
 export type ShellAction = 'listen' | 'screenshot' | 'continuous' | 'answer' | 'chat'
   | 'tts' | 'mode' | 'ui_mode' | 'dashboard' | 'settings' | 'ask' | 'snapshot' | 'reset'
+  | 'send_transcript' | 'send_screen' | 'screen_marks' | 'clear_screen_marks' | 'allow_screen_capture'
   | 'tts_stop' | 'tts_pause' | 'tts_seek_back' | 'tts_seek_forward' | 'session_new' | 'session_select';
 export interface ActionRequest {
   action: ShellAction;
@@ -44,6 +45,8 @@ export interface ServiceSnapshot extends StructuredAnswer {
   sleeping:boolean;
   continuous: boolean;
   answerVisible: boolean;
+  screenMarksEnabled: boolean;
+  allowScreenCapture: boolean;
   busy: boolean;
   neutral: boolean;
   nextAllowedAt: number | null;
@@ -63,7 +66,7 @@ export interface ServiceSnapshot extends StructuredAnswer {
 }
 export const INITIAL_SERVICE_STATE: ServiceSnapshot = {
   revision: 0, ready: false, listening: false, sleeping:false, continuous: false,
-  answerVisible: false, busy: false, neutral: false, nextAllowedAt: null,
+  answerVisible: false, screenMarksEnabled: false, allowScreenCapture: false, busy: false, neutral: false, nextAllowedAt: null,
   currentModel: null, error: null, requestId: null,
   requestError:null,
   clientIds:[],

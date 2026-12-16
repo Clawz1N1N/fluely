@@ -1,0 +1,84 @@
+name: Fluely beta builds
+on:
+  workflow_dispatch:
+  push:
+    branches: ['beta-build/**']
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, target: linux-x64, bundle: deb }
+          - { os: macos-15, target: macos-arm64, bundle: app }
+          - { os: ubuntu-24.04, target: android-arm64, bundle: apk }
+          - { os: windows-2022, target: windows-x64, bundle: "nsis,msi" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '2'
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+      CARGO_NET_RETRY: '4'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - if: matrix.target == 'linux-x64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev libpulse-dev libxdo-dev libxcb1-dev libxrandr-dev libdbus-1-dev libssl-dev libpipewire-0.3-dev libgbm-dev
+      - if: matrix.bundle == 'apk'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: ${{ matrix.target }}
+          cache-on-failure: true
+      - run: npm ci --no-audit --no-fund
+      - if: matrix.bundle == 'apk'
+        run: |
+          rustup target add aarch64-linux-android
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          test -d "$NDK_HOME"
+          npx --no-install tauri android init --ci --skip-targets-install
+          npx --no-install tauri android build --apk --target aarch64 --ci
+          mkdir -p artifacts
+          cp src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk artifacts/Fluely_android-arm64-unsigned.apk
+      - if: matrix.bundle != 'apk'
+        run: npx --no-install tauri build --ci --bundles ${{ matrix.bundle }}
+      - if: matrix.target == 'linux-x64'
+        run: |
+          mkdir -p artifacts
+          cp src-tauri/target/release/bundle/deb/*.deb artifacts/
+          dpkg-deb --info artifacts/*.deb
+      - if: matrix.target == 'macos-arm64'
+        run: |
+          mkdir -p artifacts
+          app=src-tauri/target/release/bundle/macos/Fluely.app
+          codesign --force --deep --sign - --entitlements src-tauri/entitlements.plist "$app"
+          codesign --verify --deep --strict "$app"
+          ditto -c -k --keepParent "$app" artifacts/Fluely_macos-arm64.app.zip
+      - if: matrix.target == 'windows-x64'
+        shell: pwsh
+        run: |
+          ./scripts/package-windows.ps1 -OutputDirectory "$PWD/packaged"
+          New-Item -Type Directory artifacts
+          Copy-Item packaged/*.exe,packaged/*.msi,packaged/*.zip artifacts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          if-no-files-found: error
+          path: artifacts/
+          retention-days: 7

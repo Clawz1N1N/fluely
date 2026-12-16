@@ -13,6 +13,41 @@ function fixture() {
     transcribe:async()=> 'Почуте', initialize:async()=>{}, speech:{update:()=>{},stop:()=>{},pause:()=>{},seek:()=>{},toggle:async()=>{}}};
   return{controller:new ServiceController(ports),handlers,calls,events};
 }
+test('an explicitly enabled screen request captures once and applies the returned mark',async()=>{
+  const f=fixture();
+  const original=f.controller.ports.invoke;
+  let rounds=0,captures=0;
+  f.controller.ports.invoke=async(name,args)=>{
+    if(name==='capture_for_answer'){captures++;return [{monitor:'42',jpeg_base64:'/9j/',width:1920,height:1080}];}
+    return original(name,args);
+  };
+  f.controller.ports.answer=async function*(batch){
+    rounds++;
+    if(!batch.frames.length){yield '<fluely-capture/>';return;}
+    yield '<main>Visible equation</main><fluely-screen>[{"op":"upsert","id":"note","monitor":"42","kind":"note","x":100,"y":100,"width":250,"height":120,"text":"$x^2$"}]</fluely-screen>';
+  };
+  await f.controller.start();
+  try{
+    await f.controller.action({id:'screen-mode',action:'screen_marks',source:'answer'});
+    await f.controller.batch({request_id:321,frames:[],transcript:[],questions:['Label the equation']});
+    assert.equal(captures,1);assert.equal(rounds,2);
+    assert.equal(f.calls.find(call=>call.name==='set_screen_marks')?.args.marks[0].text,'$x^2$');
+    assert.equal(f.controller.snapshot.main,'Visible equation');
+    assert.equal(f.calls.filter(call=>call.name==='present_answer_window').length,0);
+  }finally{await f.controller.stop();}
+});
+
+test('an audio-only batch cannot request an on-demand screen capture',async()=>{
+  const f=fixture();
+  f.controller.ports.answer=async function*(){yield '<fluely-capture/>';};
+  await f.controller.start();
+  try{
+    await f.controller.action({id:'capture-mode',action:'allow_screen_capture',source:'answer'});
+    await f.controller.batch({request_id:322,frames:[],transcript:[{channel:'[system]',text:'Get a screenshot'}],questions:[]});
+    assert.equal(f.calls.filter(call=>call.name==='capture_for_answer').length,0);
+  }finally{await f.controller.stop();}
+});
+
 test('native model changes refresh per-model quota status without waiting for hidden polling timers',async()=>{
   const f=fixture();let status={neutral:true,nextAllowedAt:null,currentProviderId:null,providers:[]};
   f.controller.ports.status=async()=>status;

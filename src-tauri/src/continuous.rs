@@ -11,7 +11,7 @@ use xcap::Monitor;
 
 #[path = "continuous_batch.rs"]
 mod batch_core;
-use batch_core::{capture_due, BatchQueue, RawFrame, RunGeneration};
+use batch_core::{capture_due, BatchQueue, DispatchKind, RawFrame, RunGeneration};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -227,10 +227,25 @@ fn capture_frames(app: &AppHandle, force: bool, token: Option<u64>) -> Result<()
     if token.is_some_and(|token| !generation_is_active(&state, token)) {
         return Ok(());
     }
+    let (changed, new_previous) = {
+        let mut previous = lock(&state.previous)?;
+        read_frames(&settings, force, &mut previous)?
+    };
+    let _lifecycle = lock(&state.lifecycle)?;
+    crate::sleep::ensure_awake(app)?;
+    if token.is_some_and(|token| !generation_is_active(&state, token)) {
+        return Ok(());
+    }
+    lock(&state.previous)?.extend(new_previous);
+    lock(&state.pending)?.frames(changed, settings.max_frames, Instant::now());
+    Ok(())
+}
+
+fn read_frames(settings: &CaptureSettings, force: bool, previous: &mut HashMap<u32, RawFrame>)
+    -> Result<(Vec<Frame>, Vec<(u32, RawFrame)>), String> {
     let monitors = select_monitors(&settings.monitor)?;
     let mut changed = Vec::new();
     let mut new_previous = Vec::new();
-    let mut previous = lock(&state.previous)?;
     // Remove disconnected monitors so the cache is bounded by attached displays.
     previous.retain(|id, _| monitors.iter().any(|monitor| monitor.id() == *id));
     for monitor in monitors {
@@ -262,14 +277,7 @@ fn capture_frames(app: &AppHandle, force: bool, token: Option<u64>) -> Result<()
             new_previous.push((monitor.id(), raw));
         }
     }
-    let _lifecycle = lock(&state.lifecycle)?;
-    crate::sleep::ensure_awake(app)?;
-    if token.is_some_and(|token| !generation_is_active(&state, token)) {
-        return Ok(());
-    }
-    previous.extend(new_previous);
-    lock(&state.pending)?.frames(changed, settings.max_frames, Instant::now());
-    Ok(())
+    Ok((changed, new_previous))
 }
 
 #[tauri::command]
@@ -355,8 +363,51 @@ pub fn capture_now(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub async fn capture_for_answer(app: AppHandle, window: tauri::WebviewWindow) -> Result<Vec<Frame>, String> {
+    if window.label() != "main" { return Err("Only the Fluely service can capture screen context".into()); }
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::sleep::ensure_awake(&app)?;
+        let settings = get_capture_settings(app.clone())?;
+        let state = app.state::<ContinuousState>();
+        let _capture = lock(&state.capture)?;
+        let (frames, _) = read_frames(&settings, true, &mut HashMap::new())?;
+        crate::sleep::ensure_awake(&app)?;
+        Ok(frames)
+    }).await.map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+pub async fn send_screen_context(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        // Capture into the queue and select it before a periodic dispatch can take it.
+        let state = app.state::<ContinuousState>();
+        let settings = get_capture_settings(app.clone())?;
+        let _capture = lock(&state.capture)?;
+        crate::sleep::ensure_awake(&app)?;
+        let (frames, _) = read_frames(&settings, true, &mut HashMap::new())?;
+        let _lifecycle = lock(&state.lifecycle)?;
+        crate::sleep::ensure_awake(&app)?;
+        let mut queue = lock(&state.pending)?;
+        queue.force_screen(frames, settings.max_frames, Instant::now());
+        drop(queue);
+        try_send_batch_inner(&app, false)
+    }).await.map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+pub fn send_audio_context(app: AppHandle) -> Result<(), String> {
+    crate::sleep::ensure_awake(&app)?;
+    let state = app.state::<ContinuousState>();
+    lock(&state.pending)?.force(DispatchKind::Audio);
+    try_send_batch_inner(&app, false)
+}
+
+#[tauri::command]
 pub fn flush_continuous(app: AppHandle) -> Result<(), String> {
-    try_send_batch(&app)
+    let settings = get_capture_settings(app.clone())?;
+    let state = app.state::<ContinuousState>();
+    let due = lock(&state.pending)?.max_wait_elapsed(Instant::now(), Duration::from_secs(settings.max_wait_secs));
+    try_send_batch_inner(&app, due || crate::sleep::is_sleeping(&app))
 }
 
 fn report_loop_error(app: &AppHandle, error: &str) {
@@ -441,9 +492,13 @@ pub fn discard_pending_context(app:&AppHandle)->Result<Vec<String>,String>{
 }
 
 pub fn try_send_batch(app: &AppHandle) -> Result<(), String> {
+    try_send_batch_inner(app, true)
+}
+
+fn try_send_batch_inner(app: &AppHandle, include_automatic: bool) -> Result<(), String> {
     let state = app.state::<ContinuousState>();
     let mut queue = lock(&state.pending)?;
-    let Some(batch) = queue.dispatch() else {
+    let Some(batch) = queue.dispatch_with_policy(include_automatic) else {
         return Ok(());
     };
     let payload = BatchContext {
@@ -469,7 +524,7 @@ pub fn try_send_batch(app: &AppHandle) -> Result<(), String> {
 pub fn continuous_request_done(app: AppHandle, request_id: u64) -> Result<(), String> {
     let state = app.state::<ContinuousState>();
     lock(&state.pending)?.acknowledge(request_id)?;
-    try_send_batch(&app)
+    flush_continuous(app)
 }
 
 #[cfg(test)]

@@ -8,7 +8,7 @@ import { useShellDrag } from './useShellDrag';
 import { requestCounts } from './ShellControls';
 import { ChatQuickControls } from './ChatQuickControls';
 import { Shimmer } from './Shimmer';
-import {ChatPanels,AudioMeters} from './ChatPanels';
+import {ChatPanels,AudioMeters,TranscriptStreams} from './ChatPanels';
 import {SessionPicker} from './SessionPicker';
 import {useAudioLevels} from '@/hooks/useAudioLevels';
 import {ChatAttachments} from './ChatAttachments';
@@ -27,6 +27,7 @@ export const AnswerWindow: React.FC = () => {
   const [focusError, setFocusError] = useState<string | null>(null);
   const [interactive,setInteractive]=useState(false);
   const [interactionShortcut,setInteractionShortcut]=useState('Shift + \\');
+  const [sendShortcuts,setSendShortcuts]=useState<Record<string,string>>({});
   const [now, setNow] = useState(Date.now());
   const inputRef = useRef<HTMLInputElement>(null);
   const chatRef = useRef<HTMLDivElement>(null);
@@ -62,7 +63,7 @@ export const AnswerWindow: React.FC = () => {
   useEffect(() => {
     let disposed=false,off:UnlistenFn|undefined;
     const refreshShortcut=()=>invoke<Record<string,string>>('get_registered_shortcuts').then(bindings=>{
-      if(!disposed)setInteractionShortcut(bindings.answer_interaction??t('Shortcut disabled'));
+      if(!disposed){setInteractionShortcut(bindings.answer_interaction??t('Shortcut disabled'));setSendShortcuts(bindings);}
     }).catch(console.error);
     void refreshShortcut();
     let stopShortcuts:UnlistenFn|undefined;
@@ -132,6 +133,7 @@ export const AnswerWindow: React.FC = () => {
     </div>
     {(connectionError || focusError || snapshot.error) && <p role="alert" className="px-3 py-1 text-xs text-red-300">{connectionError ?? focusError ?? snapshot.error}</p>}
     <ChatPanels snapshot={snapshot}/>
+    <TranscriptStreams snapshot={snapshot}/>
     <div className="flex shrink-0 items-center justify-between px-2">
       <AudioMeters microphone={levels.microphone} system={levels.system}/>
         <div className="flex gap-2" aria-label={t('Speech playback')}>
@@ -140,6 +142,13 @@ export const AnswerWindow: React.FC = () => {
           <button type="button" aria-label={t("Зупинити озвучення")} onClick={() => void act('tts_stop')}><Square className="h-3 w-3" /></button>
           <button type="button" title={t("Вперед")} aria-label={t("Озвучення вперед")} onClick={() => void act('tts_seek_forward')}>»</button>
         </div>
+    </div>
+    <div className="flex shrink-0 flex-wrap gap-1 px-2 pb-1 text-[10px]">
+      <button type="button" disabled={!interactive||!snapshot.ready||snapshot.sleeping||!snapshot.availability.brain} className="rounded border border-white/20 px-1.5 py-1 disabled:opacity-40" title={sendShortcuts.send_transcript} onClick={()=>void act('send_transcript')}>{t('Send transcript now')}</button>
+      <button type="button" disabled={!interactive||!snapshot.ready||snapshot.sleeping||!snapshot.availability.brain} className="rounded border border-white/20 px-1.5 py-1 disabled:opacity-40" title={sendShortcuts.send_screen} onClick={()=>void act('send_screen')}>{t('Send screenshot now')}</button>
+      <button type="button" role="switch" aria-checked={snapshot.screenMarksEnabled} disabled={!interactive||snapshot.sleeping} className="rounded border border-white/20 px-1.5 py-1 aria-checked:bg-sky-700 disabled:opacity-40" onClick={()=>void act('screen_marks')}>{t('Screen annotations')}</button>
+      {snapshot.screenMarksEnabled&&<button type="button" disabled={!interactive||snapshot.sleeping} className="rounded border border-white/20 px-1.5 py-1 disabled:opacity-40" onClick={()=>void act('clear_screen_marks')}>{t('Clear annotations')}</button>}
+      <button type="button" role="switch" aria-checked={snapshot.allowScreenCapture} disabled={!interactive||snapshot.sleeping} className="rounded border border-white/20 px-1.5 py-1 aria-checked:bg-sky-700 disabled:opacity-40" onClick={()=>void act('allow_screen_capture')}>{t('Allow AI screenshots')}</button>
     </div>
     <SessionPicker interactive={interactive} sessionId={snapshot.session?.id} title={snapshot.session?.title} act={act}/>
     <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 px-2"><ChatAttachments attachments={attachments} onChange={setAttachments} onLoading={setAttachmentsLoading} onError={setFocusError} disabled={!interactive||snapshot.busy} scopeKey={`${snapshot.session?.id??'new'}:${snapshot.sessionRevision}`} dropTarget={chatRef}/><ContextIndicator snapshot={snapshot}/></div>

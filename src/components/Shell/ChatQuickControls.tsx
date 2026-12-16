@@ -64,7 +64,7 @@ export function ChatQuickControls({interactive,shortcut}:{interactive:boolean;sh
       const settings=await invoke<Record<string,unknown>>('get_vision_settings');
       await invoke('update_vision_settings',{settings:{...settings,vision_provider_id:provider_id,method:'semantic',mode:source==='system'?'ocr+ui':'full'}});
     }
-    await patch({selections:{[kind]:{source,provider_id}}});
+    await patch({selections:{[kind]:{source,provider_id}},...(kind==='brain'?{use_chatgpt_subscription:false,use_google_subscription:false}:{})});
     // Keep the reasoning panel open to offer the selected model's effort controls.
     await refresh();
   };
@@ -81,7 +81,7 @@ export function ChatQuickControls({interactive,shortcut}:{interactive:boolean;sh
   },false);};
   const promptLabel=preferences?.prompt_id?.startsWith('mode:')?preferences.mode_prompts.find(p=>`mode:${p.modelId}`===preferences.prompt_id)?.title:undefined;
   const kinds=['brain','stt','tts','vision'] as const;
-  const modelLabel=(kind:ProviderKind)=>{const provider=selectedProvider(kind);if(provider)return modelDisplayName(provider);const source=preferences?.selections[kind]?.source;if(kind==='tts'&&(source==='system'||(!source&&nativeTts.backend==='system')))return nativeTts.voice||t('System voice');if(kind==='tts'&&source==='local'&&piperAvailable)return 'Piper';if(kind==='vision'&&source==='system')return 'OCR/UI';return t('Not configured');};
+  const modelLabel=(kind:ProviderKind)=>{if(kind==='brain'&&preferences?.use_chatgpt_subscription)return 'ChatGPT · Codex';if(kind==='brain'&&preferences?.use_google_subscription)return 'Google · Antigravity';const provider=selectedProvider(kind);if(provider)return modelDisplayName(provider);const source=preferences?.selections[kind]?.source;if(kind==='tts'&&(source==='system'||(!source&&nativeTts.backend==='system')))return nativeTts.voice||t('System voice');if(kind==='tts'&&source==='local'&&piperAvailable)return 'Piper';if(kind==='vision'&&source==='system')return 'OCR/UI';return t('Not configured');};
   const summary=[...kinds.map(kind=>`${tr(kindLabels[kind])}: ${modelLabel(kind)}${kind==='brain'&&currentBrain?` (${currentBrain.reasoning_effort??'off'})`:''}`),`${tr(['Language','Мова','Язык'])}: ${preferences?.response_language??'auto'}`,`${tr(['Length','Довжина','Длина'])}: ${preferences?.response_length??'auto'}`].join(' · ');
   return <div className="relative min-w-0 w-full px-2 pb-1" aria-label={tr(['Chat settings','Налаштування чату','Настройки чата'])}>
     <div className="flex flex-wrap items-center gap-x-1">

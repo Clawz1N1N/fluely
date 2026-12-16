@@ -10,7 +10,7 @@ pub struct ChatPreferencesState(pub Mutex<Option<Value>>);
 fn defaults() -> Value {
     json!({"revision":0,"initialized":false,"system_prompt":"","structured_prompt":"",
         "prompt_id":null,"response_language":"auto","response_length":"auto",
-        "mode_prompts":[],"selections":{}})
+        "mode_prompts":[],"selections":{},"use_chatgpt_subscription":false,"use_google_subscription":false})
 }
 fn load(app: &AppHandle, state: &mut Option<Value>) -> Result<(), String> {
     if state.is_some() { return Ok(()); }
@@ -36,6 +36,10 @@ fn merge(current: &mut Value, patch: Value) -> Result<(), String> {
                 current["selections"][kind]=selection.clone();
             }
         } else { current[key]=value.clone(); }
+    }
+    if !current["use_chatgpt_subscription"].is_boolean() || !current["use_google_subscription"].is_boolean()
+        || (current["use_chatgpt_subscription"] == true && current["use_google_subscription"] == true) {
+        return Err("Invalid subscription setting".into());
     }
     for key in ["system_prompt","structured_prompt","response_language","response_length"] {
         if !current[key].is_string() || current[key].as_str().unwrap().len()>131072 { return Err(format!("Invalid {key}")); }
