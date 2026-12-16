@@ -10,7 +10,9 @@ Transparent controls, voice input, screen understanding, and your choice of loca
 
 [Download](https://github.com/Clawz1N1N/fluely/releases) · [Provider guide](docs/provider-models.md) · [Vision guide](docs/vision-methods.md) · [Sleep mode](docs/sleep-mode.md) · [Issues](https://github.com/Clawz1N1N/fluely/issues)
 
-Windows beta releases are available now. [macOS, Linux and Android source ports](docs/platforms.md) are included with documented feature limits and remain unbuilt.
+[Beta downloads](https://github.com/Clawz1N1N/fluely/releases) · [Platform support](docs/platforms.md) · [Live screen guide](docs/release-0.2.4.md)
+
+**Live screen** opens a dedicated Gemini Live conversation. Share a display explicitly, ask questions about its changing contents and stop at any time. This mode uses an API key for one session and can incur charges.
 
 ![Windows](https://img.shields.io/badge/platform-Windows_x64-0078D4)
 ![License](https://img.shields.io/badge/license-GPL--3.0-blue)

@@ -4,6 +4,7 @@ import { emit, listen } from '@tauri-apps/api/event';
 import { ServiceController, type CaptureBatch, type AnswerChunk } from '@/lib/overlay/service-controller';
 import { SpeechController, type SpeechSettings } from '@/lib/overlay/speech-controller';
 import { type ServiceSnapshot } from '@/lib/overlay/contracts';
+import {assistantInstructions} from '@/lib/overlay/assistant-instructions';
 import { DEFAULT_STRUCTURED_PROMPT } from '@/lib/overlay/structured';
 import { pickProvider, providerStatus, reportProvider, streamBrain, transcribeWithProvider, synthesizeWithProvider, ProviderQuotaError, providerTokenUsage } from '@/lib/overlay/provider-engine';
 import { credentialStore } from '@/lib/storage/secure.storage';
@@ -89,8 +90,8 @@ const answerPorts:RuntimeAnswerPorts={choose,stream:streamBrain,report:reportPro
   candidateProviders:()=>invoke<ProviderEntry[]>('list_providers'),
   visionSettings:()=>invoke<VisionSettings>('get_vision_settings'),nativeContext:frameBase64=>invoke<string>('build_screen_context',{frameBase64}),
   systemPrompt:()=>{const preferences=cachedChatPreferences();return preferences
-    ?[preferences.system_prompt,preferences.structured_prompt,responseInstructions(preferences)].join('\n\n')
-    :[localStorage.getItem(STORAGE_KEYS.SYSTEM_PROMPT)??DEFAULT_SYSTEM_PROMPT,localStorage.getItem('structured_output_prompt')??DEFAULT_STRUCTURED_PROMPT].join('\n\n');},
+    ?[assistantInstructions(preferences.system_prompt),preferences.structured_prompt,responseInstructions(preferences)].join('\n\n')
+    :[assistantInstructions(localStorage.getItem(STORAGE_KEYS.SYSTEM_PROMPT)??DEFAULT_SYSTEM_PROMPT),localStorage.getItem('structured_output_prompt')??DEFAULT_STRUCTURED_PROMPT].join('\n\n');},
 };
 class VisionContextError extends Error {}
 class ContextCapacityError extends Error {}

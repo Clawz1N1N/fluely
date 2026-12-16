@@ -1,21 +1,22 @@
-# Platform source ports
+# Platform support
 
-Windows x64 is the built and tested release target. macOS, Linux and Android source changes are included, but these targets have not been built or tested on a device. No APK, Linux package or macOS application is supplied with this beta.
+Check the [latest beta assets](https://github.com/Clawz1N1N/fluely/releases) for available builds. A successful build is not a device compatibility certification.
 
-| Capability | Windows | macOS source | Linux source | Android source |
+| Capability | Windows x64 | Linux x64 | macOS | Android ARM64 |
 |---|---|---|---|---|
-| Cloud providers and secure credentials | Credential Manager | System Keychain | Secret Service through `secret-tool` | Android Keystore AES-GCM |
-| Chats, recordings, screenshots and summaries | Native archive | Shared archive | Shared archive | Shared archive |
-| Desktop overlay and shortcuts | Native windows | Desktop implementation | Desktop implementation; compositor restrictions apply | Foreground mobile UI and explicit floating controls |
-| Microphone | CPAL | CPAL and macOS consent | CPAL/ALSA | Permission-aware foreground recording |
-| System audio | WASAPI loopback | Core Audio process tap | PulseAudio monitor | Not connected to the mobile inference pipeline in this source beta |
-| Screen capture | Native capture | OS consent required | X11 native capture; Wayland requires further portal integration | User-consented MediaProjection screenshots |
-| Managed local-engine downloads | Windows x64 packages | Not packaged yet; manual compatible server configuration | Not packaged yet; manual compatible server configuration | No managed native engine package yet |
-| System STT | Installed Windows recognizers | Not implemented | Not implemented | Cloud STT is connected; platform speech recognizer adapter pending |
-| Custom icon | Windows and executable alias | Native window icon; packaged Dock icon unchanged | Native window icon; packaged launcher icon unchanged | Packaged launcher icon |
+| Cloud models, local chat history and summaries | Yes | Yes | Yes | Chat and history, simpler mobile controls |
+| Secure credentials | Credential Manager | Secret Service with secret-tool | Keychain | Keystore AES-GCM |
+| Live video questions | Selected display | X11 recommended | Screen Recording permission | MediaProjection consent |
+| Desktop overlays, screen drawing and global shortcuts | Yes | Compositor dependent | Accessibility and screen permissions | Floating launcher and touch controls, no desktop drawing windows |
+| Microphone | CPAL | ALSA | CPAL | Foreground recording |
+| System audio | WASAPI | PulseAudio monitor | Core Audio process tap | Android 10+, opt-in playback sources, one recording source at a time |
+| Model subscriptions | Official CLI | Official CLI if available | Official CLI if available | Cloud APIs |
+| Managed model downloads | Windows x64 | Manual compatible server | Manual compatible server | Compatible remote endpoint |
+| System dictation | Installed recognizers | Use cloud or local STT | Use cloud or local STT | Android recognition intent |
+| Document attachments | Office and PDF | Office and PDF | Office and PDF | WebView files and PDF. No LibreOffice bridge |
 
-The macOS source configuration requires macOS 14.2 for the Core Audio process-tap implementation and merges microphone/audio/screen purpose strings plus hardened-runtime audio-input entitlement. Linux requires GTK/WebKit development libraries, ALSA and PulseAudio; secure cloud accounts require a running Secret Service and `secret-tool`. Capture exclusion, global keys and unrestricted positioning cannot be assumed on Wayland.
+macOS requires 14.2 or later. Linux desktop capture, shortcuts, overlay positioning and capture exclusion depend on the compositor. Wayland may ask for repeated consent. Use an X11 session for uninterrupted capture. On Android the OS may restrict background recording, protected screens and playback. The phone UI does not provide desktop process aliases, system-wide shortcuts, Sleep automation or the desktop layout editor.
 
-Android has a separate Rust startup path, mobile React view and a local Kotlin plugin. Desktop capture, window and shortcut dependencies are excluded from its Cargo target. Recording and MediaProjection start through visible user actions and foreground services; protected content can remain blank. The app cannot silently grant Android capture permission. Arbitrary launcher-icon replacement is not exposed.
+## Rebuilding
 
-For a later Android build, install the Android SDK/NDK and Java required by Tauri, initialize the generated Android host project, and use `tauri.android.conf.json`. Perform device acceptance for permissions, recording, projection lifetime, Keystore persistence and session switching before distributing an APK. The source beta does not claim desktop feature parity on Android.
+Run `npm ci` and `npm run tauri -- build` with Rust and the Tauri platform prerequisites installed. The Windows wrapper supplies the WiX resource directory. For Android install Java 17, the Android SDK and NDK, set NDK_HOME, install the aarch64-linux-android Rust target, then run `npx tauri android init --ci --skip-targets-install` and `npx tauri android build --apk --target aarch64 --ci`. Sign the unsigned output outside the repository. The beta workflow records per-platform build steps and retains unsigned build artifacts separately from release signing.

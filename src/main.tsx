@@ -1,60 +1,50 @@
-import React from "react";
-import ReactDOM from "react-dom/client";
-import Overlay from "./components/Overlay";
-import { AppProvider, ThemeProvider } from "./contexts";
-import "./global.css";
-import { getCurrentWindow } from "@tauri-apps/api/window";
-import AppRoutes from "./routes";
-import ServiceRuntime from './components/ServiceRuntime';
-import {ScreenMarksWindow} from './components/Shell/ScreenMarksWindow';
-const MobileApp = React.lazy(()=>import('./components/MobileApp'));
+import {lazy, Suspense, StrictMode} from 'react';
+import {createRoot} from 'react-dom/client';
+import {getCurrentWindow} from '@tauri-apps/api/window';
+import {ThemeProvider} from './contexts/theme.context';
+import './global.css';
 
-const currentWindow = getCurrentWindow();
-const windowLabel = currentWindow.label;
-
-// Render different components based on window label
-// Shell overlay windows render their dedicated shell components.
-if (/Android/i.test(navigator.userAgent)) {
+// Each Tauri webview owns a JS heap. Load only its role, especially for
+// floating buttons where loading the editor and math renderer is expensive.
+const label = getCurrentWindow().label;
+const root = createRoot(document.getElementById('root')!);
+const themed = (node:React.ReactNode) => <ThemeProvider>{node}</ThemeProvider>;
+function view(){
+  if (/Android/i.test(navigator.userAgent)) {
+    document.documentElement.dataset.fluelyDashboard='true';
+    const Mobile = lazy(()=>import('./components/MobileApp'));
+    return themed(<Mobile/>);
+  }
+  if(label==='main'){
+    const Service = lazy(()=>import('./components/ServiceRuntime'));
+    return <Service/>;
+  }
+  if(label.startsWith('capture-overlay-')){
+    const Overlay = lazy(()=>import('./components/Overlay'));
+    return <Overlay monitorIndex={Number(label.split('-')[2])||0}/>;
+  }
+  if(label.startsWith('screen-marks-')){
+    document.documentElement.dataset.overlayShell='true';
+    const Marks = lazy(()=>import('./components/Shell/ScreenMarksWindow').then(m=>({default:m.ScreenMarksWindow})));
+    return <Marks/>;
+  }
+  if(/^(strip-|button-|panel-|status$|answer$)/.test(label)){
+    document.documentElement.dataset.overlayShell='true';
+    const Shell = lazy(async()=>{
+      if(label==='answer')return {default:(await import('./components/Shell/AnswerWindow')).AnswerWindow};
+      if(label==='status')return {default:(await import('./components/Shell/StatusWindow')).StatusWindow};
+      if(label.startsWith('panel-'))return {default:(await import('./components/Shell/Panel')).ShellPanel};
+      if(label.startsWith('button-'))return {default:(await import('./components/Shell/ShellButton')).ShellButton};
+      if(label==='strip-top'||label==='strip-bottom')return {default:(await import('./components/Shell/ShellTopStrip')).ShellTopStrip};
+      return {default:(await import('./components/Shell/ShellSideStrip')).ShellSideStrip};
+    });
+    return <StrictMode>{themed(<Shell/>)}</StrictMode>;
+  }
   document.documentElement.dataset.fluelyDashboard='true';
-  ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
-    <ThemeProvider><React.Suspense fallback={<p>Fluely…</p>}><MobileApp /></React.Suspense></ThemeProvider>
-  );
-} else if (windowLabel === 'main') {
-  ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(<ServiceRuntime />);
-} else if (windowLabel.startsWith('screen-marks-')) {
-  document.documentElement.dataset.overlayShell='true';
-  ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(<ScreenMarksWindow />);
-} else if (
-  windowLabel.startsWith("strip-") ||
-  windowLabel.startsWith("button-") ||
-  windowLabel.startsWith("panel-") || windowLabel === "status" ||
-  windowLabel === "answer"
-) {
-  document.documentElement.dataset.overlayShell='true';
-  ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-    <React.StrictMode>
-      <ThemeProvider>
-        <AppRoutes />
-      </ThemeProvider>
-    </React.StrictMode>
-  );
-} else if (windowLabel.startsWith("capture-overlay-")) {
-  const monitorIndex = parseInt(windowLabel.split("-")[2], 10) || 0;
-  // Render overlay without providers
-  ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-    <React.StrictMode>
-      <Overlay monitorIndex={monitorIndex} />
-    </React.StrictMode>
-  );
-} else {
-  document.documentElement.dataset.fluelyDashboard='true';
-  ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-    <React.StrictMode>
-      <ThemeProvider>
-        <AppProvider>
-          <AppRoutes />
-        </AppProvider>
-      </ThemeProvider>
-    </React.StrictMode>
-  );
+  const Dashboard=lazy(async()=>{
+    const [{AppProvider},{default:Routes}]=await Promise.all([import('./contexts/app.context'),import('./routes')]);
+    return {default:()=> <AppProvider><Routes/></AppProvider>};
+  });
+  return <StrictMode>{themed(<Dashboard/>)}</StrictMode>;
 }
+root.render(<Suspense fallback={null}>{view()}</Suspense>);

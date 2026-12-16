@@ -12,7 +12,7 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-24.04, target: linux-x64, bundle: deb }
-          - { os: macos-latest, target: macos-arm64, bundle: app }
+          - { os: macos-15-intel, target: macos-arm64, bundle: app }
           - { os: ubuntu-24.04, target: android-arm64, bundle: apk }
           - { os: macos-15-intel, target: macos-x64, bundle: app }
           - { os: windows-2022, target: windows-x64, bundle: "nsis,msi" }
@@ -48,6 +48,8 @@ jobs:
           key: ${{ matrix.target }}
           cache-on-failure: true
       - run: npm ci --no-audit --no-fund
+      - if: matrix.target == 'linux-x64'
+        run: npm run check && npm test
       - if: matrix.bundle == 'apk'
         run: |
           rustup target add aarch64-linux-android
@@ -57,7 +59,11 @@ jobs:
           npx --no-install tauri android build --apk --target aarch64 --ci
           mkdir -p artifacts
           cp src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk artifacts/Fluely_android-arm64-unsigned.apk
-      - if: matrix.bundle != 'apk'
+      - if: matrix.target == 'macos-arm64'
+        run: |
+          rustup target add aarch64-apple-darwin
+          node scripts/tauri.mjs build --ci --bundles app --target aarch64-apple-darwin
+      - if: matrix.bundle != 'apk' && matrix.target != 'macos-arm64'
         run: node scripts/tauri.mjs build --ci --bundles ${{ matrix.bundle }}
       - if: matrix.target == 'linux-x64'
         run: |
@@ -68,6 +74,10 @@ jobs:
         run: |
           mkdir -p artifacts
           app=src-tauri/target/release/bundle/macos/Fluely.app
+          if [ "${{ matrix.target }}" = macos-arm64 ]; then
+            app=src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Fluely.app
+            lipo -verify_arch arm64 "$app/Contents/MacOS/fluely"
+          fi
           codesign --force --deep --sign - --entitlements src-tauri/entitlements.plist "$app"
           codesign --verify --deep --strict "$app"
           ditto -c -k --keepParent "$app" artifacts/Fluely_${{ matrix.target }}.app.zip

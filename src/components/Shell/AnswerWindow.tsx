@@ -13,6 +13,7 @@ import {SessionPicker} from './SessionPicker';
 import {useAudioLevels} from '@/hooks/useAudioLevels';
 import {ChatAttachments} from './ChatAttachments';
 import {attachmentPrompt,attachmentImages,attachmentFiles,type ChatAttachment} from '@/lib/overlay/document-attachments';
+import {LiveScreen} from '../LiveScreen';
 import {ContextIndicator} from './ContextIndicator';
 
 /** The answer window is a view of the persistent hidden-main service. */
@@ -146,6 +147,7 @@ export const AnswerWindow: React.FC = () => {
     <div className="flex shrink-0 flex-wrap gap-1 px-2 pb-1 text-[10px]">
       <button type="button" disabled={!interactive||!snapshot.ready||snapshot.sleeping||!snapshot.availability.brain} className="rounded border border-white/20 px-1.5 py-1 disabled:opacity-40" title={sendShortcuts.send_transcript} onClick={()=>void act('send_transcript')}>{t('Send transcript now')}</button>
       <button type="button" disabled={!interactive||!snapshot.ready||snapshot.sleeping||!snapshot.availability.brain} className="rounded border border-white/20 px-1.5 py-1 disabled:opacity-40" title={sendShortcuts.send_screen} onClick={()=>void act('send_screen')}>{t('Send screenshot now')}</button>
+      <LiveScreen disabled={!interactive} inactive={!snapshot.answerVisible||snapshot.sleeping}/>
       <button type="button" role="switch" aria-checked={snapshot.screenMarksEnabled} disabled={!interactive||snapshot.sleeping} className="rounded border border-white/20 px-1.5 py-1 aria-checked:bg-sky-700 disabled:opacity-40" onClick={()=>void act('screen_marks')}>{t('Screen annotations')}</button>
       {snapshot.screenMarksEnabled&&<button type="button" disabled={!interactive||snapshot.sleeping} className="rounded border border-white/20 px-1.5 py-1 disabled:opacity-40" onClick={()=>void act('clear_screen_marks')}>{t('Clear annotations')}</button>}
       <button type="button" role="switch" aria-checked={snapshot.allowScreenCapture} disabled={!interactive||snapshot.sleeping} className="rounded border border-white/20 px-1.5 py-1 aria-checked:bg-sky-700 disabled:opacity-40" onClick={()=>void act('allow_screen_capture')}>{t('Allow AI screenshots')}</button>

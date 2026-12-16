@@ -126,7 +126,7 @@ pub async fn start_live(
         {
             let _ = tauri_plugin_fluely_mobile::end_projection(&app);
         }
-        let _ = window.emit(
+        let _ = window.emit_to(window.label(),
             "fluely-live",
             json!({"id":id,"ended":true,"error":result.err()}),
         );
@@ -203,7 +203,7 @@ async fn run(
     let notify = |mut event: Value| {
         event["id"] = json!(id);
         window
-            .emit("fluely-live", event)
+            .emit_to(window.label(), "fluely-live", event)
             .map_err(|_| "Live window closed".to_string())
     };
     send!(setup(&model));

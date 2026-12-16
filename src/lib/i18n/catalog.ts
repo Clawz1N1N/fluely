@@ -5,6 +5,20 @@ export const catalog: Record<string, Translations> = Object.create(null);
 
 // English and Ukrainian sources are aliases so older UI components share one catalog.
 const rows = String.raw`
+Speak|Озвучити|Озвучить
+File|Файл|Файл
+Stop speech|Зупинити озвучення|Остановить озвучивание
+Live screen|Відео екрана|Видео экрана
+Enter a Gemini API key|Введіть API-ключ Gemini|Введите API-ключ Gemini
+System dictation|Системне диктування|Системная диктовка
+Record system audio|Записати системний звук|Записать системный звук
+Stop sharing|Зупинити трансляцію|Остановить трансляцию
+Start sharing|Почати трансляцію|Начать трансляцию
+Ask about the screen|Запитайте про екран|Задайте вопрос об экране
+{count} frames sent|Надіслано кадрів — {count}|Отправлено кадров — {count}
+Google receives screen video at up to 1 fps and your questions. API charges may apply. The key lasts one session.|Google отримуватиме до 1 кадру екрана на секунду та ваші запитання. API може бути платним. Ключ діє один сеанс.|Google получит до 1 кадра экрана в секунду и ваши вопросы. API может быть платным. Ключ действует один сеанс.
+Uses the selected screen or the primary screen when all are selected.|Транслюється вибраний екран. Якщо вибрано всі, транслюється основний.|Передаётся выбранный экран. Если выбраны все, передаётся основной.
+Live session ended|Трансляцію завершено|Трансляция завершена
 The model returned no answer or valid screen annotations.|Модель не повернула відповіді або коректних позначок екрана.|Модель не вернула ответ или корректные пометки экрана.
 Subscription access|Доступ за підпискою|Доступ по подписке
 Use your account quota through the official Codex or Antigravity CLI. Claude subscription sign-in is unavailable in Fluely.|Використовуйте квоту облікового запису через офіційний Codex або Antigravity CLI. Вхід за підпискою Claude у Fluely недоступний.|Используйте квоту аккаунта через официальный Codex или Antigravity CLI. Вход по подписке Claude в Fluely недоступен.
