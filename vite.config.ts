@@ -17,9 +17,12 @@ export default defineConfig(async () => ({
   }],
   resolve: {
     preserveSymlinks: true,
-    alias: {
-      "@": path.resolve(process.cwd(), "./src"),
-    },
+    alias: [
+      {find:"@",replacement:path.resolve(process.cwd(), "./src")},
+      // Keep Streamdown's subpath imports, but avoid shipping the entire
+      // TextMate language and theme collections in every installer.
+      {find:/^shiki$/,replacement:path.resolve(process.cwd(),"./src/lib/highlighter.ts")},
+    ],
   },
   optimizeDeps: { esbuildOptions: { preserveSymlinks: true } },
   worker: {format:'es'},

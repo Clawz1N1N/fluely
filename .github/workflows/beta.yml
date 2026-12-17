@@ -58,7 +58,13 @@ jobs:
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           test -d "$NDK_HOME"
           npx --no-install tauri android init --ci --skip-targets-install
-          npx --no-install tauri android build --apk --target aarch64 --ci
+          npx --no-install tauri icon src-tauri/icons/icon.png --output "$RUNNER_TEMP/fluely-icons"
+          cp -R "$RUNNER_TEMP"/fluely-icons/android/mipmap-* src-tauri/gen/android/app/src/main/res/
+          for attempt in 1 2 3; do
+            if npx --no-install tauri android build --apk --target aarch64 --ci; then break; fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep "$((attempt * 15))"
+          done
           mkdir -p artifacts
           cp src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk artifacts/Fluely_android-arm64-unsigned.apk
       - if: matrix.target == 'macos-arm64'
@@ -78,7 +84,9 @@ jobs:
           app=src-tauri/target/release/bundle/macos/Fluely.app
           if [ "${{ matrix.target }}" = macos-arm64 ]; then
             app=src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Fluely.app
-            lipo -verify_arch arm64 "$app/Contents/MacOS/fluely"
+            lipo "$app/Contents/MacOS/fluely" -verify_arch arm64
+          else
+            lipo "$app/Contents/MacOS/fluely" -verify_arch x86_64
           fi
           codesign --force --deep --sign - --entitlements src-tauri/entitlements.plist "$app"
           codesign --verify --deep --strict "$app"

@@ -1,111 +1,131 @@
-import { t, useI18n } from "@/lib/i18n";
-import { SparklesIcon } from "lucide-react";
-import { useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
-import { Button } from "@/components";
-import { cn } from "@/lib/utils";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useMenuItems, useVersion } from "@/hooks";
+import { ArrowUpRight, Search, Sparkles } from "lucide-react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { GithubIcon } from "@/components/Icons";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { useMenuItems } from "@/hooks/useMenuItems";
+import { useVersion } from "@/hooks/useVersion";
+import { useI18n } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+import { tabs } from "@/pages/settings/tabs";
+
+const linkStyle = "flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] leading-[1.25] font-medium transition-colors hover:bg-muted hover:text-foreground lg:min-h-10 lg:text-sm";
 
 export const Sidebar = () => {
-  const {language}=useI18n();
-  const [linkError,setLinkError]=useState('');
-  const openRepository=async()=>{
-    setLinkError('');
-    try{await invoke('open_repository');}catch(error){
-      console.error('Open repository:',error);
-      setLinkError(language==='uk'?'Не вдалося відкрити браузер. Посилання: https://github.com/Clawz1N1N/fluely':language==='ru'?'Не удалось открыть браузер. Ссылка: https://github.com/Clawz1N1N/fluely':'Could not open your browser. Link: https://github.com/Clawz1N1N/fluely');
-    }
-  };
-  const { version, isLoading } = useVersion();
-  const { menu, footerLinks, footerItems } = useMenuItems();
-
+  const { t } = useI18n();
+  const { version, error } = useVersion();
+  const { groups, modules, footerItems } = useMenuItems();
+  const { pathname } = useLocation();
   const navigate = useNavigate();
-  const activeRoute = useLocation().pathname;
-  return (
-    <aside className="flex w-56 flex-col select-none pt-2">
-      {/* Logo */}
-      <div
-        onClick={() => navigate("/dashboard")}
-        className="flex h-16 items-center px-4 pt-10 gap-1.5"
-      >
-        <div className="flex size-6 lg:size-7 items-center justify-center rounded-lg bg-primary">
-          <SparklesIcon className="size-4 lg:size-5 text-primary-foreground transition-all duration-300" />
-        </div>
-        <div className="flex flex-col">
-          <h1 className="text-xs lg:text-md font-semibold text-foreground transition-all duration-300">
-            Fluely
-          </h1>
-          <span className="text-[8px] lg:text-[10px] text-muted-foreground -mt-1 block">
-            {isLoading ? t("Loading...") : `(v${version})`}
-          </span>
-        </div>
-      </div>
+  const [linkError, setLinkError] = useState("");
+  const [open, setOpen] = useState(false);
 
-      {/* Navigation */}
-      <nav className="flex-1 space-y-1 px-3 py-6">
-        {menu.map((item, index) => (
-          <button
-            onClick={() => navigate(item.href)}
-            key={`${item.label}-${index}`}
-            className={cn(
-              "flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-xs lg:text-sm text-sidebar-foreground/70 transition-all duration-300 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-              activeRoute.includes(item.href)
-                ? "font-medium bg-sidebar-accent text-sidebar-accent-foreground"
-                : ""
-            )}
-          >
-            <div className="flex items-center gap-3">
-              <item.icon className="size-3 lg:size-4 transition-all duration-300" />
-              {item.label}
-            </div>
-            {item.count ? (
-              <span className="flex size-5 items-center justify-center rounded-md bg-muted text-xs font-semibold text-muted-foreground">
-                {item.count}
-              </span>
-            ) : null}
-          </button>
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || !(event.ctrlKey || event.metaKey) || event.code !== "KeyK" || event.altKey || event.shiftKey) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      event.preventDefault();
+      setOpen(true);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  useEffect(() => { setOpen(false); }, [pathname]);
+
+  const select = (href: string) => {
+    setOpen(false);
+    navigate(href);
+  };
+  const run = async (action: () => Promise<unknown>, fallback?: string) => {
+    setLinkError("");
+    try { await action(); }
+    catch (reason) { setLinkError(fallback || String(reason)); }
+  };
+  const searchGroups = [
+    ...groups,
+    {
+      label: t("AI modules"),
+      items: modules.map(({ label, icon, kind }) => ({ label, icon, href: "/dev?kind=" + kind })),
+    },
+    {
+      label: t("Settings"),
+      items: tabs.map(([id, title, icon]) => ({ label: t(title), icon, href: "/settings?tab=" + id })),
+    },
+  ];
+
+  return (
+    <aside data-sidebar="sidebar" className="flex w-[192px] shrink-0 select-none flex-col overflow-y-auto border-r border-sidebar-border px-2.5 text-sidebar-foreground max-[740px]:w-16 lg:w-[232px] lg:px-3">
+      <Link to="/dashboard" aria-label="Fluely" className="flex items-center gap-2.5 rounded-lg px-1.5 py-4 lg:py-6">
+        <span className="grid size-8 shrink-0 place-items-center rounded-[10px] bg-linear-to-br from-teal-500 to-blue-700 text-white shadow-sm">
+          <Sparkles aria-hidden className="size-[19px]" />
+        </span>
+        <span className="text-lg font-bold tracking-tight text-foreground max-[740px]:hidden">Fluely</span>
+        {!error && version && <span className="mt-1 text-[11px] text-muted-foreground max-[740px]:hidden">v{version}</span>}
+      </Link>
+
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogTrigger title={t("Search sections")} aria-label={t("Search sections")} className="flex min-h-8 items-center justify-center gap-2 rounded-lg border bg-background/70 px-2 text-xs text-muted-foreground hover:border-primary/50 lg:min-h-9">
+          <Search aria-hidden className="size-4 shrink-0" />
+          <span className="mr-auto max-[740px]:hidden">{t("Search")}</span>
+          <kbd className="rounded border bg-card px-1 text-[10px] max-[740px]:hidden">{/Macintosh/.test(navigator.userAgent) ? "⌘K" : "Ctrl K"}</kbd>
+        </DialogTrigger>
+        <DialogContent aria-describedby={undefined} className="overflow-hidden p-0">
+          <DialogTitle className="sr-only">{t("Search sections")}</DialogTitle>
+          <Command label={t("Search sections")}>
+            <CommandInput placeholder={t("Search sections")} className="pr-10" />
+            <CommandList className="max-h-[min(65vh,420px)] p-1">
+              <CommandEmpty>{t("No matching sections")}</CommandEmpty>
+              {searchGroups.map(group => (
+                <CommandGroup key={group.label} heading={group.label}>
+                  {group.items.map(item => (
+                    <CommandItem key={item.href} value={item.label} keywords={item.href.endsWith("=appearance") ? [item.href, t("Interface Language"), t("Language, theme and overlay")] : [item.href]} onSelect={() => select(item.href)} className="py-2">
+                      <item.icon aria-hidden className="size-4" />
+                      {item.label}
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+              ))}
+            </CommandList>
+          </Command>
+        </DialogContent>
+      </Dialog>
+
+      <nav aria-label={t("Navigation")} className="flex-1 space-y-3 py-3 lg:space-y-5 lg:py-5">
+        {groups.map(group => (
+          <div key={group.label}>
+            <p className="mb-1 px-2.5 text-[10px] font-semibold uppercase tracking-[.1em] text-muted-foreground max-[740px]:sr-only">{group.label}</p>
+            {group.items.map(item => {
+              const active = pathname === item.href || pathname.startsWith(item.href + "/") || (item.href === "/dev" && pathname === "/dev-space");
+              return (
+                <Link key={item.href} to={item.href} title={item.label} aria-label={item.label} aria-current={active ? "page" : undefined}
+                  className={cn(linkStyle, active && "bg-sidebar-accent text-sidebar-accent-foreground font-semibold hover:bg-sidebar-accent hover:text-sidebar-accent-foreground")}>
+                  <item.icon className="size-[17px] shrink-0" aria-hidden />
+                  <span className="max-[740px]:hidden">{item.label}</span>
+                </Link>
+              );
+            })}
+          </div>
         ))}
       </nav>
 
-      <div className="flex flex-col space-y-1 px-3  pb-3">
-        <div className="flex flex-row justify-evenly items-center gap-2 mb-3">
-          {footerLinks.map((item, index) => (
-            <Button
-              key={`${item.title}-${index}`}
-              title={item.title}
-              size="sm"
-              variant="outline"
-              type="button"
-              aria-label="GitHub"
-              onClick={() => void openRepository()}
-            >
-              <item.icon className="size-3 lg:size-4 transition-all duration-300" />
-            </Button>
-          ))}
-        </div>
-        {linkError&&<p role="alert" className="break-words text-xs text-destructive">{linkError}</p>}
-
-        {footerItems.map((item, index) => (
-          <a
-            href={item.href}
-            onClick={event=>{
-              if(item.href){event.preventDefault();void openUrl(item.href).catch(error=>{console.error(error);setLinkError(String(error));});}
-              else void item.action?.();
-            }}
-            target="_blank"
-            rel="noopener noreferrer"
-            key={`${item.label}-${index}`}
-            className={cn(
-              "flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-xs lg:text-sm text-sidebar-foreground/70 transition-all duration-300 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-            )}
-          >
-            <div className="flex items-center gap-3">
-              <item.icon className="size-3 lg:size-4 transition-all duration-300" />
-              {item.label}
-            </div>
-          </a>
+      {linkError && <p role="alert" className="select-text wrap-anywhere text-xs text-destructive">{linkError}</p>}
+      <div className="dashboard-footer border-t py-2">
+        <button type="button" title="GitHub" aria-label="GitHub" className={linkStyle}
+          onClick={() => void run(() => invoke("open_repository"), t("Could not open the browser.") + " https://github.com/Clawz1N1N/fluely")}>
+          <GithubIcon className="size-4 shrink-0" />
+          <span className="max-[740px]:hidden">GitHub</span>
+          <ArrowUpRight aria-hidden className="ml-auto size-3.5 opacity-60 max-[740px]:hidden" />
+        </button>
+        {footerItems.map(({ label, icon: Icon, href, action }) => (
+          <button type="button" key={label} title={label} aria-label={label} className={cn(linkStyle, !href && "hover:bg-destructive/10 hover:text-destructive")}
+            onClick={() => void run(() => href !== undefined ? openUrl(href) : action())}>
+            <Icon aria-hidden className="size-4 shrink-0" />
+            <span className="max-[740px]:hidden">{label}</span>
+            {href && <ArrowUpRight aria-hidden className="ml-auto size-3.5 shrink-0 opacity-60 max-[740px]:hidden" />}
+          </button>
         ))}
       </div>
     </aside>

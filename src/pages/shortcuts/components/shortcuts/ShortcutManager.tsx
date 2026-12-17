@@ -1,12 +1,13 @@
 import { t, useI18n } from "@/lib/i18n";
 import { useState, useEffect } from "react";
 import { Button, Card, Switch } from "@/components";
-import { RotateCcw, AlertCircle, Keyboard } from "lucide-react";
+import { RotateCcw, AlertCircle, Keyboard, Search } from "lucide-react";
 import {
   getAllShortcutActions,
   getShortcutsConfig,
   updateShortcutBinding,
-  resetShortcutsToDefaults,
+  getDefaultShortcutsConfig,
+  setShortcutsConfig,
   checkShortcutConflicts,
   formatShortcutKeyForDisplay,
   getPlatformDefaultKey,
@@ -23,6 +24,11 @@ export const ShortcutManager = () => {
   const [editingAction, setEditingAction] = useState<string | null>(null);
   const [conflicts, setConflicts] = useState<string[]>([]);
   const [isApplying, setIsApplying] = useState(false);
+  const [filter, setFilter] = useState("");
+  const query = filter.toLocaleLowerCase().replace(/\s+/g, "");
+  const matches = actions.filter(action => action.id === editingAction ||
+    [t(action.name), t(action.description), bindings[action.id]?.key ?? ""]
+      .some(text => text.toLocaleLowerCase().replace(/\s+/g, "").includes(query)));
 
   useEffect(() => {
     loadShortcuts();
@@ -41,13 +47,10 @@ export const ShortcutManager = () => {
 
     const newBinding = { ...binding, enabled };
     const updatedBindings = { ...bindings, [actionId]: newBinding };
-    setBindings(updatedBindings);
-
-    // Update storage
-    updateShortcutBinding(actionId, binding.key, enabled);
-
-    // Apply to backend
-    await applyShortcuts(updatedBindings);
+    if (await applyShortcuts(updatedBindings)) {
+      updateShortcutBinding(actionId, binding.key, enabled);
+      setBindings(updatedBindings);
+    }
   };
 
   const handleSaveShortcut = async (actionId: string, key: string) => {
@@ -69,13 +72,9 @@ export const ShortcutManager = () => {
     };
     const newBinding = { ...binding, key };
     const updatedBindings = { ...bindings, [actionId]: newBinding };
-    setBindings(updatedBindings);
-
-    // Update storage
+    if (!await applyShortcuts(updatedBindings)) return;
     updateShortcutBinding(actionId, key, binding.enabled);
-
-    // Apply to backend
-    await applyShortcuts(updatedBindings);
+    setBindings(updatedBindings);
 
     // Close editor and clear conflicts
     setEditingAction(null);
@@ -90,9 +89,12 @@ export const ShortcutManager = () => {
       await invoke("update_shortcuts", {
         config: { bindings: updatedBindings },
       });
+      setConflicts([]);
+      return true;
     } catch (error) {
       console.error("Failed to apply shortcuts:", error);
       setConflicts([t('Failed to apply shortcuts: {error}', {error: String(error)})]);
+      return false;
     } finally {
       setIsApplying(false);
     }
@@ -101,9 +103,9 @@ export const ShortcutManager = () => {
   const handleReset = async () => {
     setIsApplying(true);
     try {
-      const defaultConfig = resetShortcutsToDefaults();
-
-      await applyShortcuts(defaultConfig.bindings);
+      const defaultConfig = getDefaultShortcutsConfig();
+      if (!await applyShortcuts(defaultConfig.bindings)) return;
+      setShortcutsConfig(defaultConfig);
 
       setBindings(defaultConfig.bindings);
       setConflicts([]);
@@ -160,9 +162,15 @@ export const ShortcutManager = () => {
         </div>
       )}
 
-      {/* Flat Shortcuts List */}
-      <div className="space-y-3">
-        {actions.map((action) => {
+      <label className="flex items-center gap-2 rounded-xl border bg-card px-3 focus-within:ring-2 focus-within:ring-ring">
+        <Search className="size-4 text-muted-foreground" aria-hidden />
+        <input type="search" className="min-w-0 flex-1 py-3 text-sm outline-none" value={filter}
+          onChange={event=>setFilter(event.target.value)} aria-label={t("Find an action or shortcut")} placeholder={t("Find an action or shortcut")}/>
+        <span role="status" className="text-xs tabular-nums text-muted-foreground">{matches.length} / {actions.length}</span>
+      </label>
+      {!matches.length && <p className="py-6 text-center text-sm text-muted-foreground">{t("No matching shortcuts")}</p>}
+      <div className="space-y-2">
+        {matches.map((action) => {
           const binding = bindings[action.id] || {
             action: action.id,
             key: getPlatformDefaultKey(action),
@@ -201,9 +209,10 @@ export const ShortcutManager = () => {
                 </div>
               ) : (
                 // VIEW MODE - Show shortcut with controls
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3">
                   <div className="flex items-center">
                     <Switch
+                      aria-label={t(action.name)}
                       checked={binding.enabled}
                       onCheckedChange={(enabled) =>
                         handleToggleEnabled(action.id, enabled)
@@ -212,7 +221,7 @@ export const ShortcutManager = () => {
                     />
                   </div>
 
-                  <div className="flex-1">
+                  <div className="min-w-40 flex-1">
                     <div className="flex items-center gap-2 mb-1">
                       <p className="font-medium text-xs lg:text-sm">
                         {t(action.name)}
@@ -233,7 +242,7 @@ export const ShortcutManager = () => {
                     </code>
                     <Button
                       size="sm"
-                      variant={isLocked ? "outline" : "default"}
+                      variant="outline"
                       onClick={() => {
                         if (isLocked) return;
                         setEditingAction(action.id);

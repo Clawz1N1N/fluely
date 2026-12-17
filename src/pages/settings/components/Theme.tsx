@@ -1,102 +1,43 @@
-import { t, useI18n } from "@/lib/i18n";
+import { Check, Monitor, Moon, Palette, Sun } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import { useTheme } from "@/contexts";
-import { Header, Label, Slider, Button } from "@/components";
-import { MonitorIcon, MoonIcon, SunIcon } from "lucide-react";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components";
+import { SettingsSection, RangeField } from "./SettingsSection";
 
-export const Theme = () => {
-  useI18n();
+const choices = [
+  ["light", "Light", Sun, "bg-slate-100 text-slate-500"],
+  ["dark", "Dark", Moon, "bg-slate-900 text-slate-300"],
+  ["system", "System", Monitor, "bg-linear-to-r from-slate-100 from-50% to-slate-900 to-50% text-slate-500"],
+] as const;
+
+export function Theme() {
+  const { t } = useI18n();
   const { theme, transparency, setTheme, onSetTransparency } = useTheme();
-
   return (
-    <div id="theme" className="relative space-y-3">
-      <Header
-        title={t("Theme Customization")}
-        description={t("Personalize your experience with custom theme and transparency settings")}
-        isMainTitle
-      />
-
-      {/* Theme Toggle */}
-      <div
-        className="space-y-2"
-      >
-        <div className="flex items-center justify-between">
-          <div className="flex items-center space-x-3">
-            <div>
-              <Label className="text-sm font-medium flex items-center gap-2">
-                {theme === "system" ? (
-                  <>
-                    <MonitorIcon className="h-4 w-4" />
-                    {t("System")}</>
-                ) : theme === "light" ? (
-                  <>
-                    <SunIcon className="h-4 w-4" />
-                    {t("Light Mode")}</>
-                ) : (
-                  <>
-                    <MoonIcon className="h-4 w-4" />
-                    {t("Dark Mode")}</>
-                )}
-              </Label>
-              <p className="text-xs text-muted-foreground mt-1">
-                {theme === "light"
-                  ? t("Using light theme for better visibility in bright environments")
-                  : t("Using dark theme for comfortable viewing in low light")}
-              </p>
-            </div>
-          </div>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="icon">
-                {theme === "system" ? (
-                  <MonitorIcon className="h-[1.2rem] w-[1.2rem]" />
-                ) : (
-                  <>
-                    <SunIcon className="h-[1.2rem] w-[1.2rem] scale-100 rotate-0 transition-all dark:scale-0 dark:-rotate-90" />
-                    <MoonIcon className="absolute h-[1.2rem] w-[1.2rem] scale-0 rotate-90 transition-all dark:scale-100 dark:rotate-0" />
-                  </>
-                )}
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={() => setTheme("light")}>
-                {t("Light")}</DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setTheme("dark")}>
-                {t("Dark")}</DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setTheme("system")}>
-                {t("System")}</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
+    <SettingsSection id="theme" title={t("Theme Customization")} icon={Palette}
+      description={t("Choose a theme or follow your system settings.")}>
+      <div className="grid grid-cols-3 gap-2 @lg:gap-3">
+        {choices.map(([value, label, Icon, preview]) => (
+          <label key={value} className="relative min-w-0 rounded-xl border p-1.5 transition-colors hover:border-primary/50 has-checked:border-primary has-checked:bg-primary/5 has-checked:ring-1 has-checked:ring-primary has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-primary">
+            <input className="sr-only" type="radio" name="theme" value={value}
+              checked={value === theme} onChange={() => setTheme(value)} />
+            <span aria-hidden="true" className={"flex h-16 gap-2 rounded-lg border p-2 @lg:h-20 @lg:p-3 " + preview}>
+              <span className="w-1/4 rounded bg-current/20" />
+              <span className="my-auto grid flex-1 gap-1.5">
+                <span className="h-1.5 w-2/3 rounded-full bg-teal-500" />
+                <span className="h-1.5 rounded-full bg-current/35" />
+                <span className="h-1.5 w-4/5 rounded-full bg-current/20" />
+              </span>
+            </span>
+            <span className="mt-2 mb-1 flex items-center justify-center gap-1.5 text-xs font-medium @lg:text-sm">
+              <Icon aria-hidden="true" className="hidden size-4 @sm:block" />{t(label)}
+            </span>
+            {theme === value && <Check aria-hidden="true" className="absolute top-3 right-3 size-5 rounded-full bg-primary p-1 text-primary-foreground" />}
+          </label>
+        ))}
       </div>
-
-      {/* Transparency Slider */}
-      <div className="space-y-2">
-        <Header
-          title={t("Window Transparency")}
-          description={t("Adjust the transparency level of the application window")}
-        />
-        <div className="space-y-3">
-          <div className="flex items-center gap-4 mt-4">
-            <Slider
-              value={[transparency]}
-              onValueChange={(value: number[]) => onSetTransparency(value[0])}
-              min={0}
-              max={100}
-              step={1}
-              className="flex-1"
-            />
-          </div>
-
-          <p className="text-xs text-muted-foreground/70">
-            {t("💡 Tip: Higher transparency lets you see through the window, perfect for dark overlay. Changes apply immediately.")}</p>
-        </div>
+      <div className="border-t pt-4">
+        <RangeField label={t("Window Transparency")} value={transparency} onChange={onSetTransparency} />
       </div>
-    </div>
+    </SettingsSection>
   );
-};
+}

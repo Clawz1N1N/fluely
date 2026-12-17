@@ -1,108 +1,56 @@
-import { t, useI18n } from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n";
 import {
-  Settings,
-  Code,
-  MessagesSquare,
-  WandSparkles,
-  AudioLinesIcon,
-  SquareSlashIcon,
-  MonitorIcon,
-  HomeIcon,
-  PowerIcon,
-  BugIcon,
-  MessageSquareTextIcon,
+  AudioLines, Bot, BrainCircuit, Bug, Keyboard, LayoutDashboard,
+  MessageSquareText, MessagesSquare, Power, ScanEye, ScanLine, Settings,
+  Volume2, WandSparkles,
 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
-import { GithubIcon } from "@/components";
 
 export const useMenuItems = () => {
-  useI18n();
-
-
-  const menu: {
-    icon: React.ElementType;
-    label: string;
-    href: string;
-    count?: number;
-  }[] = [
+  const { t } = useI18n();
+  const groups = [
     {
-      icon: HomeIcon,
-      label: t("Dashboard"),
-      href: "/dashboard",
+      label: t("Workspace"),
+      items: [
+        { icon: LayoutDashboard, label: t("Dashboard"), href: "/dashboard" },
+        { icon: MessagesSquare, label: t("Chats"), href: "/chats" },
+      ],
     },
     {
-      icon: MessagesSquare,
-      label: t("Chats"),
-      href: "/chats",
+      label: t("Assistant"),
+      items: [
+        { icon: Bot, label: t("AI settings"), href: "/dev" },
+        { icon: WandSparkles, label: t("System prompts"), href: "/system-prompts" },
+        { icon: MessageSquareText, label: t("Responses"), href: "/responses" },
+      ],
     },
     {
-      icon: WandSparkles,
-      label: t("System prompts"),
-      href: "/system-prompts",
-    },
-    {
-      icon: Settings,
-      label: t("App Settings"),
-      href: "/settings",
-    },
-    {
-      icon: MessageSquareTextIcon,
-      label: t("Responses"),
-      href: "/responses",
-    },
-    {
-      icon: MonitorIcon,
-      label: t("Screenshot"),
-      href: "/screenshot",
-    },
-    {
-      icon: AudioLinesIcon,
-      label: t("Audio"),
-      href: "/audio",
-    },
-    {
-      icon: SquareSlashIcon,
-      label: t("Cursor & Shortcuts"),
-      href: "/shortcuts",
-    },
-
-    {
-      icon: Code,
-      label: t("AI settings"),
-      href: "/dev",
+      label: t("Application"),
+      items: [
+        { icon: Settings, label: t("Settings"), href: "/settings" },
+        { icon: AudioLines, label: t("Audio"), href: "/audio" },
+        { icon: ScanLine, label: t("Screenshot"), href: "/screenshot" },
+        { icon: Keyboard, label: t("Cursor & Shortcuts"), href: "/shortcuts" },
+      ],
     },
   ];
-
+  const modules = [
+    { kind: "brain", label: t("Reasoning"), icon: BrainCircuit },
+    { kind: "stt", label: t("Speech recognition"), icon: AudioLines },
+    { kind: "tts", label: t("Text-to-speech"), icon: Volume2 },
+    { kind: "vision", label: t("Vision"), icon: ScanEye },
+  ] as const;
   const footerItems = [
     {
-      icon: BugIcon,
+      icon: Bug,
       label: t("Report a bug"),
       href: "https://github.com/Clawz1N1N/fluely/issues/new?template=bug-report.yml",
     },
     {
-      icon: PowerIcon,
+      icon: Power,
       label: t("Quit Fluely"),
-      action: async () => {
-        await invoke("exit_app");
-      },
+      action: () => invoke("exit_app"),
     },
   ];
-
-  const footerLinks: {
-    title: string;
-    icon: React.ElementType;
-    link: string;
-  }[] = [
-    {
-      title: t("Github"),
-      icon: GithubIcon,
-      link: "https://github.com/Clawz1N1N/fluely",
-    },
-  ];
-
-  return {
-    menu,
-    footerItems,
-    footerLinks,
-  };
+  return { groups, modules, footerItems };
 };

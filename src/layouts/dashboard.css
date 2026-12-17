@@ -1,0 +1,75 @@
+/* Native overlays and the mobile shell keep their own palette. */
+html[data-fluely-dashboard]:has(.fluely-dashboard-canvas) {
+  --background: #f5f7fa;
+  --foreground: #172437;
+  --card: #fff;
+  --card-foreground: var(--foreground);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+  --secondary: #e9eef4;
+  --secondary-foreground: var(--foreground);
+  --primary: #08776f;
+  --primary-foreground: #fff;
+  --ring: var(--primary);
+  --accent: #e1f3f0;
+  --accent-foreground: #075e59;
+  --muted: #edf1f5;
+  --muted-foreground: #52657a;
+  --border: #dbe3eb;
+  --input: #c5d0dc;
+  --sidebar: #ffffff;
+  --sidebar-foreground: #394d63;
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: var(--accent-foreground);
+  --sidebar-border: var(--border);
+}
+
+html.dark[data-fluely-dashboard]:has(.fluely-dashboard-canvas) {
+  color-scheme: dark;
+  --background: #10151e;
+  --foreground: #eef4fb;
+  --card: #192230;
+  --secondary: #263447;
+  --primary: #64d7c5;
+  --primary-foreground: #062b2b;
+  --accent: #153e41;
+  --accent-foreground: #8bebdb;
+  --muted: #212e40;
+  --muted-foreground: #a6b8ce;
+  --border: #2e3d50;
+  --input: #435267;
+  --sidebar: #151d29;
+  --sidebar-foreground: #c2d0df;
+}
+
+html[data-fluely-dashboard]:has(.fluely-dashboard-canvas) :where(button:not(:disabled), a[href], [role="button"], [role="option"], [role="switch"], [role="tab"]) {
+  cursor: pointer !important;
+}
+
+.fluely-dashboard-canvas :where(a, button):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+/* Keep all primary destinations visible at the native 800 × 600 window size. */
+@media (min-width: 740px) and (max-height: 740px) {
+  .dashboard-footer {
+    display: flex;
+  }
+  .dashboard-footer button {
+    justify-content: center;
+  }
+  .dashboard-footer span,
+  .dashboard-footer .lucide-arrow-up-right {
+    display: none;
+  }
+  .fluely-dashboard-canvas nav {
+    padding-block: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fluely-dashboard-canvas * {
+    transition-duration: 0s !important;
+  }
+}

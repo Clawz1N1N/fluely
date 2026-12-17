@@ -1,3 +1,6 @@
+import { Keyboard, Pencil } from 'lucide-react';
+import { SettingsSection, secondaryButton } from './SettingsSection';
+import { Switch } from '@/components/ui/switch';
 import {useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {useI18n} from '@/lib/i18n';
@@ -16,13 +19,12 @@ export function OverlayHotkeys(){
     try{await invoke('update_shortcuts',{config:next});setShortcutsConfig(next);setConfig(next);setEditing(null);}
     catch(failure){setError(String(failure));}finally{setBusy(false);}
   };
-  return <section className="space-y-4 rounded-lg border p-4">
-    <h2 className="text-lg font-semibold">{t('Overlay shortcuts')}</h2>
+  return <SettingsSection icon={Keyboard} title={t('Overlay shortcuts')}>
     {error&&<p role="alert" className="text-sm text-destructive">{t(error)}</p>}
     {actions.map(action=><div className="space-y-2" key={action}>
-      <div className="flex flex-wrap items-center gap-3"><label className="flex flex-1 items-center gap-2 text-sm"><input type="checkbox" checked={config.bindings[action].enabled} disabled={busy} onChange={event=>void save(action,config.bindings[action].key,event.target.checked)}/>{t(names[action])}</label><button type="button" className="rounded-md border px-3 py-1 text-sm" disabled={busy} onClick={()=>setEditing(action)}>{formatShortcutKeyForDisplay(config.bindings[action].key)}</button></div>
+      <div className="flex flex-wrap items-center gap-3"><label className="flex min-w-40 flex-1 items-center gap-3 text-sm font-medium"><Switch aria-label={t(names[action])} checked={config.bindings[action].enabled} disabled={busy} onCheckedChange={checked=>void save(action,config.bindings[action].key,checked)}/>{t(names[action])}</label><button type="button" className={secondaryButton + " font-mono"} aria-expanded={editing===action} disabled={busy} onClick={()=>setEditing(action)}>{formatShortcutKeyForDisplay(config.bindings[action].key)}<Pencil size={13}/></button></div>
+      <p className="text-xs leading-relaxed text-muted-foreground">{t(action==="hide_all" ? "Hide all windows also hides settings and status. Press the shortcut again to restore the windows that were visible." : "Use this shortcut to move, resize or type in the chat. Press Escape to finish.")}</p>
       {editing===action&&<ShortcutRecorder actionId={action} disabled={busy} onCancel={()=>setEditing(null)} onSave={key=>void save(action,key,true)}/>}
     </div>)}
-    <p className="text-xs text-muted-foreground">{t('Hide all windows also hides settings and status. Press the shortcut again to restore the windows that were visible.')}</p>
-  </section>;
+  </SettingsSection>;
 }

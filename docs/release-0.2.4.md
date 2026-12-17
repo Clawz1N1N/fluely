@@ -1,5 +1,12 @@
 # Fluely 0.2.4 beta 1
 
+## Settings and performance
+
+- Find pages, AI modules and settings tabs with Ctrl+K or Command+K. The dashboard shows which services are configured.
+- Choose a provider by its local logo. Existing accounts keep their saved key when editing models. Open a model to adjust capabilities, reasoning and quotas.
+- Appearance, Overlay, Capture, Layout and Application now have dedicated tabs. Keyboard shortcuts can be filtered by action or key.
+- Settings pages load on demand. Code highlighting is bundled for 26 common languages. Other fenced code remains readable and copyable.
+
 ## Live screen
 
 Open the chat in interaction mode and choose **Live screen**. On Android use the same control in the chat. Enter a Google Gemini API key, choose an available Live model (default `gemini-4-live`), type a question, then select **Start sharing**. Android will ask which screen or application to share. On desktop the configured monitor is used. Selecting all monitors uses the primary one for Live.

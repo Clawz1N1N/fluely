@@ -1,3 +1,4 @@
+import {useSearchParams} from 'react-router-dom';
 import {useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {useI18n} from '@/lib/i18n';
@@ -13,10 +14,14 @@ import {AISettingsNavigation} from './AISettingsNavigation';
 
 export default function AISettings() {
   const {t}=useI18n();
-  const [kind,setKind]=useState<ProviderKind>('brain'),[source,setSource]=useState<ProviderSource>('cloud');
+  const [params,setParams]=useSearchParams();
+  const moduleId=params.get('kind');
+  const kind:ProviderKind=moduleId==='stt'||moduleId==='tts'||moduleId==='vision'?moduleId:'brain';
+  const [requestedSource,setSource]=useState<ProviderSource>('cloud');
+  const source=requestedSource==='system'&&kind!=='stt'&&kind!=='tts'?'cloud':requestedSource;
   const [refreshKey,setRefreshKey]=useState(0),[providerRevision,setProviderRevision]=useState(0),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const refresh=async()=>{setBusy(true);setError('');try{await invoke('list_providers');setRefreshKey(key=>key+1);}catch(error){setError(String(error));}finally{setBusy(false);}};
-  const chooseKind=(next:ProviderKind)=>{setKind(next);if(source==='system'&&next!=='stt'&&next!=='tts')setSource('cloud');};
+  const chooseKind=(next:ProviderKind)=>{setParams(previous=>{const query=new URLSearchParams(previous);query.set('kind',next);return query;},{replace:true});if(source==='system'&&next!=='stt'&&next!=='tts')setSource('cloud');};
   return <PageLayout title={t('AI settings')} description="">
     <AISettingsNavigation kind={kind} source={source} onKind={chooseKind} onSource={setSource} onRefresh={()=>void refresh()} busy={busy}/>
     {error&&<p role="alert" className="text-sm text-destructive">{t(error)}</p>}

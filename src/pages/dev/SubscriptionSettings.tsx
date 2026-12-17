@@ -1,3 +1,4 @@
+import {ProviderIcon} from './ProviderIcon';
 import {useEffect, useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {useI18n} from '@/lib/i18n';
@@ -29,15 +30,15 @@ export function SubscriptionSettings(){
     }catch(cause){setError(cause instanceof Error?cause.message:String(cause));}
     finally{setBusy(false);}
   };
-  return <section className="rounded-lg border bg-card p-4" aria-label={t('Subscription access')}>
+  return <section className="rounded-xl border bg-card p-4" aria-label={t('Subscription access')}>
     <h2 className="text-sm font-semibold">{t('Subscription access')}</h2>
-    <p className="mt-1 text-xs text-muted-foreground">{t('Use your account quota through the official Codex or Antigravity CLI. Claude subscription sign-in is unavailable in Fluely.')}</p>
-    <div className="mt-2 flex flex-wrap items-center gap-2">
-      <button type="button" disabled={busy} className="rounded border px-2 py-1 text-sm disabled:opacity-40" onClick={()=>void select('chatgpt')}>
-        {t(active==='chatgpt'?'Use configured providers':signedIn?'Use ChatGPT subscription':'Sign in with ChatGPT')}
+    <p className="mt-1 text-sm text-muted-foreground">{t('Use your account quota through the official Codex or Antigravity CLI. Claude subscription sign-in is unavailable in Fluely.')}</p>
+    <div className="mt-3 flex flex-wrap items-center gap-2">
+      <button type="button" disabled={busy} aria-pressed={active==='chatgpt'} className="flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-sm font-medium transition-colors hover:bg-accent aria-pressed:border-primary aria-pressed:bg-muted disabled:opacity-40" onClick={()=>void select('chatgpt')}>
+        <ProviderIcon preset="openai-compatible"/>{t(active==='chatgpt'?'Use configured providers':signedIn?'Use ChatGPT subscription':'Sign in with ChatGPT')}
       </button>
-      <button type="button" disabled={busy} className="rounded border px-2 py-1 text-sm disabled:opacity-40" onClick={()=>void select('google')}>
-        {t(active==='google'?'Use configured providers':'Use Google subscription')}
+      <button type="button" disabled={busy} aria-pressed={active==='google'} className="flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-sm font-medium transition-colors hover:bg-accent aria-pressed:border-primary aria-pressed:bg-muted disabled:opacity-40" onClick={()=>void select('google')}>
+        <ProviderIcon preset="google-account"/>{t(active==='google'?'Use configured providers':'Use Google subscription')}
       </button>
       {active&&<span className="text-xs font-medium">{t(active==='chatgpt'?'ChatGPT subscription active':'Google subscription active')}</span>}
     </div>

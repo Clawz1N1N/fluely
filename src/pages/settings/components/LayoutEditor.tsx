@@ -1,3 +1,5 @@
+import { PanelsTopLeft, Plus, RefreshCw, ArrowUp, ArrowDown } from 'lucide-react';
+import { SettingsSection, fieldStyle as control, primaryButton as primary, secondaryButton as button } from './SettingsSection';
 import { useEffect,useRef,useState,type PointerEvent,type ReactNode } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { useI18n } from '@/lib/i18n';
@@ -5,11 +7,9 @@ import { ActionIcon,ACTION_LABELS } from '@/components/Shell/ShellControls';
 import { type CustomPanel,type LayoutMonitor,type LayoutAction,createPreset,newPanel,physicalExtent,panelMonitor,movePanel,moveAction,reorderAction,validateLayout } from '@/lib/overlay/layout';
 
 interface Settings{ui_mode:string;custom_panels?:CustomPanel[]}
-const control='w-full rounded-md border border-input bg-background px-2 py-1 text-sm';
-const button='rounded-md border border-input px-3 py-2 text-sm hover:bg-accent disabled:opacity-40';
-const primary=`${button} bg-primary text-primary-foreground hover:bg-primary/90`;
+
 function nextId(panels:CustomPanel[]):string{let index=1;while(panels.some(p=>p.id===`group-${index}`))index++;return`group-${index}`;}
-function Field({label,children}:{label:string;children:ReactNode}){return<label className="grid gap-1 text-sm"><span>{label}</span>{children}</label>;}
+function Field({label,children}:{label:string;children:ReactNode}){return<label className="grid min-w-0 gap-1.5 text-sm font-medium"><span>{label}</span>{children}</label>;}
 
 /** Draft changes stay local until Apply; native Rust validates and persists the layout. */
 export function LayoutEditor(){
@@ -78,22 +78,21 @@ export function LayoutEditor(){
     }));setFeedback('');
   };
   const endDrag=(event:PointerEvent<HTMLDivElement>)=>{if(drag.current?.pointer!==event.pointerId)return;if(event.currentTarget.hasPointerCapture(event.pointerId))event.currentTarget.releasePointerCapture(event.pointerId);drag.current=null;};
-  return<section className="space-y-4 rounded-lg border p-4">
-    <h2 className="text-lg font-semibold">{t('Overlay layout')}</h2>
-    <p className="text-sm text-muted-foreground">{t('Choose a compact preset or arrange free groups. Disabled controls stay assigned and can be restored here.')}</p>
-    {error&&<div role="alert" className="rounded bg-destructive/15 p-3 text-sm text-destructive"><p>{t(error)}</p><button type="button" disabled={busy} className={button} onClick={()=>void load()}>{t('Reload saved layout')}</button></div>}
-    {feedback&&<p role="status" className="text-sm">{t(feedback)}</p>}
-    <fieldset disabled={busy||!monitors.length} className="space-y-4">
+  return <SettingsSection icon={PanelsTopLeft} title={t('Overlay layout')}
+    description={t('Choose a compact preset or arrange free groups. Disabled controls stay assigned and can be restored here.')}>
+    {busy && !monitors.length && <p role="status" className="text-sm text-muted-foreground">{t('Loading settings…')}</p>}
+    {error&&<div role="alert" className="rounded bg-destructive/15 p-3 text-sm text-destructive"><p>{t(error)}</p><button type="button" disabled={busy} className={button} onClick={()=>void load()} ><RefreshCw size={15}/>{t('Reload saved layout')}</button></div>}
+    <fieldset disabled={busy||!monitors.length} className="min-w-0 space-y-4">
       <div className="flex flex-wrap gap-2">
         <button type="button" className={button} onClick={()=>choosePreset('buttons')}>{t('Compact buttons')}</button>
         <button type="button" className={button} onClick={()=>choosePreset('sides')}>{t('Side groups')}</button>
         <button type="button" className={button} onClick={()=>choosePreset('topbottom')}>{t('Top/bottom groups')}</button>
-        <button type="button" className={button} onClick={add} disabled={panels.length>=16}>{t('Add group')}</button>
-        <button type="button" className={button} onClick={()=>void load()}>{t('Reload saved layout')}</button>
+        <button type="button" className={button} onClick={add} disabled={panels.length>=16} ><Plus size={15}/>{t('Add group')}</button>
+        <button type="button" className={button} onClick={()=>void load()} ><RefreshCw size={15}/>{t('Reload saved layout')}</button>
       </div>
-      <div ref={preview} className="w-full overflow-auto rounded-md border p-1" aria-label={t('Layout preview')}>
-        <div className="relative" style={{width:desktopWidth*previewScale,height:desktopHeight*previewScale,minHeight:monitors.length?undefined:100}}>
-          {monitors.map(screen=><div key={screen.key} className="pointer-events-none absolute overflow-hidden border border-dashed border-muted-foreground/50 bg-muted/20" style={{left:(screen.x-minX)*previewScale,top:(screen.y-minY)*previewScale,width:screen.width*previewScale,height:screen.height*previewScale}}><span className="px-1 text-[10px] text-muted-foreground">{screen.key} · {Math.round(screen.scale*100)}%</span></div>)}
+      <div ref={preview} className="w-full overflow-auto rounded-xl border bg-muted/40 p-1" aria-label={t('Layout preview')}>
+        <div className="relative mx-auto" style={{width:desktopWidth*previewScale,height:desktopHeight*previewScale,minHeight:monitors.length?undefined:100}}>
+          {monitors.map(screen=><div key={screen.key} className="pointer-events-none absolute overflow-hidden rounded-lg border border-dashed border-muted-foreground/40 bg-[radial-gradient(var(--border)_1px,transparent_1px)] bg-size-[14px_14px]" style={{left:(screen.x-minX)*previewScale,top:(screen.y-minY)*previewScale,width:screen.width*previewScale,height:screen.height*previewScale}}><span className="px-1 text-[10px] text-muted-foreground">{screen.key} · {Math.round(screen.scale*100)}%</span></div>)}
           {panels.map(item=>{
             const screen=panelMonitor(item,monitors),extent=physicalExtent(item,screen);const enabled=item.actions.filter(a=>a.enabled);
             return<div key={item.id} role="button" tabIndex={busy?-1:0} aria-label={`${t('Move group')} ${item.id}`}
@@ -110,28 +109,30 @@ export function LayoutEditor(){
         </div>
       </div>
       <p className="text-xs text-muted-foreground">{t('Drag groups in the preview. Arrow keys move a focused group; Shift moves by 10 pixels. Coordinates use physical desktop pixels.')}</p>
-      <div className="flex flex-wrap gap-2">{panels.map(item=><button key={item.id} type="button" className={selected===item.id?primary:button} onClick={()=>setSelected(item.id)}>{item.id}</button>)}</div>
-      {panel&&<div className="space-y-4 rounded-md border p-3">
-        <div className="grid gap-3 md:grid-cols-3">
+      <div className="flex flex-wrap gap-2">{panels.map(item=><button key={item.id} type="button" aria-pressed={selected===item.id} className={selected===item.id?primary:button} onClick={()=>setSelected(item.id)}>{item.id}</button>)}</div>
+      {panel&&<div className="space-y-4 rounded-xl border bg-muted/20 p-4">
+        <h3 className="text-sm font-semibold">{t("Group settings")} · {panel.id}</h3>
+        <div className="grid gap-3 @lg:grid-cols-3">
           <Field label={t('Monitor')}><select className={control} value={panelMonitor(panel,monitors).key} onChange={event=>{const screen=monitors.find(m=>m.key===event.target.value)!;const old=panelMonitor(panel,monitors);update(panel.id,movePanel(panel,screen.x+panel.x-old.x,screen.y+panel.y-old.y,screen));}}>{monitors.map(screen=><option key={screen.key} value={screen.key}>{screen.key}</option>)}</select></Field>
           {(['x','y'] as const).map(axis=><Field key={axis} label={`${axis.toUpperCase()} · ${t('physical pixels')}`}><input className={control} type="number" step={1} value={panel[axis]} onChange={event=>{const value=event.target.valueAsNumber;if(Number.isInteger(value)&&value>=-2147483648&&value<=2147483647)update(panel.id,{[axis]:value});}}/></Field>)}
         </div>
-        <div className="grid gap-3 md:grid-cols-2">
-          {([['columns','Columns',1,8],['button_size','Button size',24,96],['gap','Gap',0,32],['padding','Padding',0,24]] as const).map(([key,label,min,max])=><Field key={key} label={`${t(label)}: ${panel[key]}`}><input type="range" min={min} max={max} step={1} value={panel[key]} onChange={event=>update(panel.id,{[key]:Number(event.target.value)})}/></Field>)}
-          <Field label={`${t('Transparency')}: ${Math.round((1-panel.opacity)*100)}%`}><input type="range" min={0} max={95} step={1} value={Math.round((1-panel.opacity)*100)} onChange={event=>update(panel.id,{opacity:1-Number(event.target.value)/100})}/></Field>
+        <div className="grid gap-3 @lg:grid-cols-2">
+          {([['columns','Columns',1,8],['button_size','Button size',24,96],['gap','Gap',0,32],['padding','Padding',0,24]] as const).map(([key,label,min,max])=><Field key={key} label={`${t(label)}: ${panel[key]}`}><input className="h-5 w-full min-w-0 accent-primary" type="range" min={min} max={max} step={1} value={panel[key]} onChange={event=>update(panel.id,{[key]:Number(event.target.value)})}/></Field>)}
+          <Field label={`${t('Transparency')}: ${Math.round((1-panel.opacity)*100)}%`}><input className="h-5 w-full min-w-0 accent-primary" type="range" min={0} max={95} step={1} value={Math.round((1-panel.opacity)*100)} onChange={event=>update(panel.id,{opacity:1-Number(event.target.value)/100})}/></Field>
         </div>
         <div className="space-y-2">{panel.actions.map((item,index)=><div key={item.action} className="flex flex-wrap items-center gap-2 rounded bg-muted/30 p-2">
-          <label className="flex min-w-40 flex-1 items-center gap-2 text-sm"><input type="checkbox" checked={item.enabled} onChange={event=>update(panel.id,{actions:panel.actions.map(a=>a.action===item.action?{...a,enabled:event.target.checked}:a)})}/><ActionIcon action={item.action}/>{t(ACTION_LABELS[item.action])}</label>
-          <button type="button" className={button} aria-label={`${t('Move up')} ${t(ACTION_LABELS[item.action])}`} disabled={index===0} onClick={()=>{setPanels(current=>reorderAction(current,panel.id,index,-1));setFeedback('');}}>↑</button>
-          <button type="button" className={button} aria-label={`${t('Move down')} ${t(ACTION_LABELS[item.action])}`} disabled={index===panel.actions.length-1} onClick={()=>{setPanels(current=>reorderAction(current,panel.id,index,1));setFeedback('');}}>↓</button>
+          <label className="flex min-w-40 flex-1 items-center gap-2 text-sm"><input className="size-4 accent-primary" type="checkbox" checked={item.enabled} onChange={event=>update(panel.id,{actions:panel.actions.map(a=>a.action===item.action?{...a,enabled:event.target.checked}:a)})}/><ActionIcon action={item.action}/>{t(ACTION_LABELS[item.action])}</label>
+          <button type="button" className={button} aria-label={`${t('Move up')} ${t(ACTION_LABELS[item.action])}`} disabled={index===0} onClick={()=>{setPanels(current=>reorderAction(current,panel.id,index,-1));setFeedback('');}}><ArrowUp size={15}/></button>
+          <button type="button" className={button} aria-label={`${t('Move down')} ${t(ACTION_LABELS[item.action])}`} disabled={index===panel.actions.length-1} onClick={()=>{setPanels(current=>reorderAction(current,panel.id,index,1));setFeedback('');}}><ArrowDown size={15}/></button>
           <select className={`${control} !w-auto`} aria-label={`${t('Assign group')} ${t(ACTION_LABELS[item.action])}`} value={panel.id} onChange={event=>assign(item.action,event.target.value)}>{panels.map(group=><option key={group.id} value={group.id}>{group.id}</option>)}</select>
           <button type="button" className={button} disabled={panels.length>=16} onClick={()=>detach(item.action)}>{t('Detach')}</button>
         </div>)}{!panel.actions.length&&<p className="text-sm text-muted-foreground">{t('Move a control here using its group selector in another group.')}</p>}</div>
         <button type="button" className={button} disabled={panels.length<2} onClick={remove}>{t('Remove group and keep its controls')}</button>
       </div>}
       {oversized&&<p role="alert" className="text-sm text-destructive">{t('A group is larger than its monitor workarea. Reduce its columns, button size, gap or padding.')}</p>}
+      {feedback&&<p role="status" className="text-sm text-primary">{t(feedback)}</p>}
       <button type="button" disabled={oversized} className={primary} onClick={()=>void apply()}>{t(busy?'Applying…':'Apply custom layout')}</button>
     </fieldset>
-  </section>;
+  </SettingsSection>;
 }
 export default LayoutEditor;

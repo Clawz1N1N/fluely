@@ -5,6 +5,43 @@ export const catalog: Record<string, Translations> = Object.create(null);
 
 // English and Ukrainian sources are aliases so older UI components share one catalog.
 const rows = String.raw`
+Group settings|Налаштування групи|Настройки группы
+Use this shortcut to move, resize or type in the chat. Press Escape to finish.|Ця комбінація дозволяє перемістити чат, змінити його розмір або ввести текст. Щоб завершити, натисніть Escape.|Эта комбинация позволяет переместить чат, изменить его размер или ввести текст. Для завершения нажмите Escape.
+Choose a theme or follow your system settings.|Виберіть тему або використовуйте системну.|Выберите тему или используйте системную.
+Unsaved changes|Незбережені зміни|Несохранённые изменения
+Image quality and limits|Якість зображення й обмеження|Качество изображения и ограничения
+Changes apply immediately. Adjust individual groups in the layout editor.|Зміни застосовуються одразу. Окремі групи можна налаштувати в редакторі макета.|Изменения применяются сразу. Отдельные группы можно настроить в редакторе макета.
+Button transparency|Прозорість кнопок|Прозрачность кнопок
+Strip and group transparency|Прозорість смуг і груп|Прозрачность полос и групп
+Chat transparency|Прозорість чату|Прозрачность чата
+Customize the interface, overlay and capture settings.|Налаштуйте інтерфейс, оверлей і захоплення екрана.|Настройте интерфейс, оверлей и захват экрана.
+Layout|Макет|Макет
+Capture|Захоплення|Захват
+Overlay|Оверлей|Оверлей
+Appearance|Вигляд|Внешний вид
+Quick access|Швидкий доступ|Быстрый доступ
+Configured|Налаштовано|Настроено
+Configured: {count} of {total}|Налаштовано {count} з {total}|Настроено {count} из {total}
+Customize keyboard controls|Налаштувати керування з клавіатури|Настроить управление с клавиатуры
+Define how the assistant responds|Задати стиль відповідей асистента|Задать стиль ответов ассистента
+Language, theme and overlay|Мова, тема й оверлей|Язык, тема и оверлей
+Review saved conversations|Переглянути збережені розмови|Просмотреть сохранённые беседы
+Could not open the browser.|Не вдалося відкрити браузер.|Не удалось открыть браузер.
+Navigation|Навігація|Навигация
+No matching sections|Розділів не знайдено|Разделы не найдены
+Search sections|Пошук розділів|Поиск разделов
+Search|Пошук|Поиск
+Application|Застосунок|Приложение
+Assistant|Асистент|Ассистент
+Workspace|Робочий простір|Рабочее пространство
+No matching shortcuts|Комбінацій не знайдено|Сочетания не найдены
+Find an action or shortcut|Пошук дії або комбінації клавіш|Поиск действия или сочетания клавиш
+Loading…|Завантаження…|Загрузка…
+Edit model|Редагувати модель|Изменить модель
+No matching models|Збігів не знайдено|Совпадений не найдено
+Saved models|Збережені моделі|Сохранённые модели
+Select a provider to add an account, then fetch models or enter an ID.|Виберіть провайдера, щоб додати обліковий запис. Далі завантажте список моделей або введіть ідентифікатор.|Выберите провайдера, чтобы добавить учётную запись. Затем загрузите список моделей или введите идентификатор.
+Choose a provider|Виберіть провайдера|Выберите провайдера
 Speak|Озвучити|Озвучить
 File|Файл|Файл
 Stop speech|Зупинити озвучення|Остановить озвучивание
