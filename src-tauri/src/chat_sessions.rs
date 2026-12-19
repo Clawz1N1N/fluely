@@ -189,6 +189,15 @@ impl Store {
         source.commit().await.map_err(error)?;
         legacy.close().await;
         let mut transaction = self.pool.begin().await.map_err(error)?;
+        // A second process may have opened the profile during the read-only scan.
+        // Claim the import inside the same transaction as the archive writes.
+        // A rollback releases the claim, so a failed import remains retryable.
+        let claimed = sqlx::query("INSERT INTO archive_meta(key,value) VALUES('legacy_import_complete','1') ON CONFLICT(key) DO NOTHING")
+            .execute(&mut *transaction).await.map_err(error)?.rows_affected();
+        if claimed == 0 {
+            transaction.rollback().await.map_err(error)?;
+            return Ok(());
+        }
         let mut files = Vec::<PathBuf>::new();
         let result=async{
             for conversation in conversations{
@@ -219,7 +228,6 @@ impl Store {
                     for event in events{sqlx::query("INSERT OR IGNORE INTO events(id,session_id,timestamp,payload) VALUES(?,?,?,?)").bind(&event.id).bind(&id).bind(event.timestamp).bind(serde_json::to_string(&event).map_err(error)?).execute(&mut *transaction).await.map_err(error)?;}
                 }
             }
-            sqlx::query("INSERT INTO archive_meta(key,value) VALUES('legacy_import_complete','1')").execute(&mut *transaction).await.map_err(error)?;
             Ok::<(),String>(())
         }.await;
         if let Err(e) = result {
@@ -647,14 +655,18 @@ pub async fn read_chat_media(
 mod tests {
     use super::*;
     fn temporary() -> PathBuf {
-        std::env::temp_dir().join(format!(
-            "fluely-chat-test-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ))
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        loop {
+            let root = std::env::temp_dir().join(format!(
+                "fluely-chat-test-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)
+            ));
+            match std::fs::create_dir(&root) {
+                Ok(()) => return root,
+                Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("Create test profile: {e}"),
+            }
+        }
     }
     fn event(id: &str, kind: &str, text: &str) -> SessionEvent {
         serde_json::from_value(serde_json::json!({"id":id,"kind":kind,"text":text,"timestamp":now(),"speaker":"Speaker 1","channel":"[mic]"})).unwrap()
@@ -754,7 +766,11 @@ mod tests {
         sqlx::query("INSERT INTO messages VALUES('message-2','../unsafe original ID','assistant','Old reply',2000,NULL)").execute(&legacy).await.unwrap();
         legacy.close().await;
         let original = std::fs::read(&path).unwrap();
-        let store = Store::open(&root).await.unwrap();
+        let (first, second) = tokio::join!(Store::open(&root), Store::open(&root));
+        let store = first.unwrap();
+        let concurrent = second.unwrap();
+        assert_eq!(concurrent.list("").await.unwrap().len(), 1);
+        concurrent.pool.close().await;
         let list = store.list("").await.unwrap();
         assert_eq!(list.len(), 1);
         let id = &list[0].id;
