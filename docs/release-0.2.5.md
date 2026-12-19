@@ -12,6 +12,7 @@ This is a test build. Keep a backup of your profile before trying it.
 
 ## Fixes and performance
 
+- On Windows, if Codex cannot write to its usual profile, Fluely uses the official CLI with its own profile in Local App Data. Sign in from AI settings once in that case. Existing login files and permissions remain untouched.
 - Removed an obsolete Codex option that prevented a session from starting. Startup errors and incomplete turns have distinct messages.
 - Separated subscription state from API quota pauses. Model discovery runs when the model or reasoning menu opens.
 - Limited pending audio work per source and stopped broadcasting chat archives to control windows. The original history remains in the chat.

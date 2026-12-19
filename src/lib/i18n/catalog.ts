@@ -100,6 +100,9 @@ Use configured providers|Використовувати налаштованих
 Use ChatGPT subscription|Використовувати підписку ChatGPT|Использовать подписку ChatGPT
 Sign in with ChatGPT|Увійти через ChatGPT|Войти через ChatGPT
 ChatGPT subscription active|Підписку ChatGPT вибрано|Подписка ChatGPT выбрана
+Windows blocked both Codex profiles. Open Fluely directly from the Start menu and retry.|Windows заблокувала обидва профілі Codex. Відкрийте Fluely через меню «Пуск» і повторіть спробу.|Windows заблокировала оба профиля Codex. Откройте Fluely через меню «Пуск» и повторите попытку.
+Codex cannot write its profile. Reopen Fluely and sign in to ChatGPT in AI settings.|Codex не може записувати дані профілю. Перезапустіть Fluely і ввійдіть у ChatGPT в налаштуваннях ШІ.|Codex не может записывать данные профиля. Перезапустите Fluely и войдите в ChatGPT в настройках ИИ.
+Your Codex profile is read-only for Fluely. Sign in to ChatGPT in AI settings to use a separate profile.|Fluely може лише читати профіль Codex. Увійдіть у ChatGPT в налаштуваннях ШІ, щоб використовувати окремий профіль.|Профиль Codex доступен Fluely только для чтения. Войдите в ChatGPT в настройках ИИ для использования отдельного профиля.
 Sign in with ChatGPT in AI settings first.|Спочатку увійдіть через ChatGPT у налаштуваннях ШІ.|Сначала войдите через ChatGPT в настройках ИИ.
 Install the official Codex CLI to use a ChatGPT subscription.|Встановіть офіційний Codex CLI, щоб використовувати підписку ChatGPT.|Установите официальный Codex CLI для использования подписки ChatGPT.
 Send transcript now|Надіслати транскрипцію зараз|Отправить транскрипцию сейчас

@@ -96,10 +96,61 @@ fn command(binary: &Path) -> Command {
     cli
 }
 
+// Some Windows installations protect the desktop Codex profile from writes
+// by other applications. Never copy login files or alter its permissions.
+// The official CLI owns a separate sign-in when its usual home is read-only.
+fn codex_process(binary: &Path) -> Result<Command, String> {
+    let mut cli = command(binary);
+    if let Some(home) = codex_home_override()? {
+        cli.env("CODEX_HOME", home);
+    }
+    Ok(cli)
+}
+
+#[cfg(not(windows))]
+fn codex_home_override() -> Result<Option<PathBuf>, String> {
+    Ok(None)
+}
+
+#[cfg(windows)]
+fn codex_home_override() -> Result<Option<PathBuf>, String> {
+    use std::sync::OnceLock;
+    static HOME: OnceLock<Option<PathBuf>> = OnceLock::new();
+    if let Some(home) = HOME.get() {
+        return Ok(home.clone());
+    }
+    let configured = std::env::var_os("CODEX_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join(".codex")));
+    let blocked = configured.is_some_and(|root| {
+        let tmp = root.join("tmp").join("arg0-windows");
+        let base = if tmp.is_dir() { tmp } else { root };
+        if !base.is_dir() { return false; }
+        let probe = base.join(format!(".fluely-access-{}", std::process::id()));
+        match std::fs::create_dir(&probe) {
+            Ok(()) => { let _ = std::fs::remove_dir(probe); false }
+            Err(error) => error.kind() == std::io::ErrorKind::PermissionDenied,
+        }
+    });
+    let home = if blocked {
+        let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+            .filter(|path| path.is_absolute()).ok_or("Windows local app data is unavailable.")?;
+        let dir = local.join("com.clawz1n1n.fluely").join("codex");
+        // Never store sign-in data in a portable executable directory, shared
+        // folder or test profile if the OS also restricts local app data.
+        std::fs::create_dir_all(&dir).map_err(|_| {
+            "Windows blocked both Codex profiles. Open Fluely directly from the Start menu and retry.".to_owned()
+        })?;
+        Some(dir)
+    } else { None };
+    Ok(HOME.get_or_init(|| home).clone())
+}
+
 async fn chatgpt_signed_in(binary: &Path) -> Result<bool, String> {
     let output = tokio::time::timeout(
         Duration::from_secs(12),
-        command(binary)
+        codex_process(binary)?
             .args(["login", "status"])
             .stdin(Stdio::null())
             .output(),
@@ -138,7 +189,7 @@ pub async fn sign_in_chatgpt_subscription(
     }
     let exit = tokio::time::timeout(
         Duration::from_secs(240),
-        command(&binary)
+        codex_process(&binary)?
             .arg("login")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -220,6 +271,9 @@ fn codex_failure(stderr: &[u8], status: std::process::ExitStatus) -> String {
     // The CLI may print user data, credentials or environment details on stderr.
     // Only expose the error category and process status.
     let detail = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+    if detail.contains("os error 5)") || detail.contains("permission denied") {
+        return "Codex cannot write its profile. Reopen Fluely and sign in to ChatGPT in AI settings.".into();
+    }
     let cause = if detail.contains("unknown configuration field")
         || detail.contains("unexpected argument")
         || detail.contains("unknown feature flag")
@@ -296,6 +350,7 @@ pub async fn ask_chatgpt_subscription(
         .map_err(|_| "A ChatGPT subscription request is already running.")?;
     let binary = codex_binary()?;
     if !chatgpt_signed_in(&binary).await? {
+        if codex_home_override()?.is_some() { return Err("Your Codex profile is read-only for Fluely. Sign in to ChatGPT in AI settings to use a separate profile.".into()); }
         return Err("Sign in with ChatGPT in AI settings first.".into());
     }
     let files = request_files(&app, images)?;
@@ -314,7 +369,7 @@ fn codex_command(
     model: Option<&str>,
     effort: Option<&str>,
 ) -> Result<Command, String> {
-    let mut cli = command(binary);
+    let mut cli = codex_process(binary)?;
     // Newer CLIs reject force_login_method. We already check the ChatGPT login
     // before exec, strip API credentials and ignore the user's provider config.
     cli.args([
@@ -469,7 +524,7 @@ pub async fn subscription_models(
     let read = async {
         let models = match provider.as_str() {
             "chatgpt" => {
-                let output = command(&codex_binary()?)
+                let output = codex_process(&codex_binary()?)?
                     .current_dir(&files.path)
                     .args(["debug", "models"])
                     .stdin(Stdio::null())
@@ -885,6 +940,9 @@ mod tests {
             b"Error: unknown configuration field 'force_login_method' private-data",
             std::process::ExitStatus::default(),
         );
+        let access = codex_failure(b"private-path: (os error 5)", std::process::ExitStatus::default());
+        assert!(access.contains("cannot write"));
+        assert!(!access.contains("private-path"));
         assert!(error.contains("command option"));
         assert!(!error.contains("private-data"));
         assert_eq!(codex_reply(b"", Some(error.clone())), Err(error.clone()));
