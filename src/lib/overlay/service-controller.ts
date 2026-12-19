@@ -28,9 +28,17 @@ type AudioSource='[mic]'|'[system]';
 interface AudioWork {running?:boolean;abort:AbortController;pending:number;next?:Blob}
 export interface CaptureOptions { interval?:number; system_audio: boolean; microphone: boolean; mode?:string }
 export type AnswerChunk = string | { reset: true } | {vision:{monitor:string;text:string;timestamp?:number;frameIndex?:number}} | {context?:ContextUsage;compression?:ContextSummary};
+/** Companion windows need control state, never the full conversation archive.
+ * Compatibility clients read the completed reply only for their own request. */
+export function companionState(snapshot:ServiceSnapshot):ServiceSnapshot {
+  const reply=snapshot.clientIds.length&&!snapshot.busy;
+  return {...snapshot,session:null,history:[],main:reply?snapshot.main:'',
+    side:reply?snapshot.side:'',speak:reply?snapshot.speak:''};
+}
 export interface ServicePorts {
   listen<T>(name: string, handler: (payload: T) => void): Promise<() => void>;
   emit(name: string, payload: unknown): Promise<unknown>;
+  emitAnswer?(state:ServiceSnapshot):Promise<unknown>;
   invoke<T = unknown>(name: string, args?: Record<string,unknown>): Promise<T>;
   initialize(): Promise<void>;
   status(): Promise<ProviderStatus>;
@@ -91,7 +99,11 @@ export class ServiceController {
     }
     if(this.broadcastTimer){clearTimeout(this.broadcastTimer);this.broadcastTimer=undefined;}
     this.snapshot.revision++;
-    await this.ports.emit('service-state', structuredClone(this.snapshot));
+    const state=structuredClone(this.snapshot);
+    await Promise.all([
+      this.ports.emit('service-state',companionState(state)),
+      this.ports.emitAnswer?.(state),
+    ]);
   }
   setSpeech(value: Partial<SpeechState>): void { Object.assign(this.snapshot.tts,value);void this.publish(); }
   setError(error: unknown): void {
@@ -186,34 +198,39 @@ export class ServiceController {
       this.snapshot.ready=true;
       await this.refreshStatus();await this.publish(true);
       if(!this.currentLifecycle(lifecycle))return;
-      this.ticker=setInterval(()=>{if(!this.snapshot.busy&&!this.snapshot.listening&&!this.snapshot.continuous&&!this.snapshot.nextAllowedAt)return;void this.refreshStatus().catch(error=>this.setError(error));},2000);
+      this.ticker=setInterval(()=>{if(!this.snapshot.nextAllowedAt)return;void this.refreshStatus(false).catch(error=>this.setError(error));},2000);
     } catch(error) {
       if(!this.currentLifecycle(lifecycle))return;
       this.snapshot.ready=false;this.bootFailed=true;this.setError(error);await this.publish(true).catch(()=>{});
       if(this.currentLifecycle(lifecycle))this.retry=setTimeout(()=>{if(this.currentLifecycle(lifecycle))void this.start();},3000);
     }
   }
-  async refreshStatus(): Promise<void> {
-    const status=await this.ports.status();if(!this.alive)return;
+  private refreshId=0;
+  async refreshStatus(refreshSettings=true): Promise<void> {
+    const revision=++this.refreshId;
+    const [status,shell,capture]=await Promise.all([
+      this.ports.status(),
+      refreshSettings?this.ports.invoke<ShellSettings>('get_shell_settings'):this.snapshot.shell,
+      refreshSettings?this.ports.invoke<CaptureOptions>('get_capture_settings'):this.capture,
+    ]);
+    if(!this.alive||revision!==this.refreshId)return;
+    this.snapshot.shell=shell;this.capture=capture;
     const capabilities=this.ports.captureCapabilities?.(status)??{screen:true,audio:true};
     this.allowedAudio=capabilities.audio;this.snapshot.screenSupported=capabilities.screen;
-    if(!capabilities.screen&&(this.snapshot.screenActive||this.snapshot.allowScreenCapture||this.snapshot.screenMarksEnabled))await this.setScreen(false);
+    if(!capabilities.screen&&(this.snapshot.screenActive||this.snapshot.allowScreenCapture))await this.setScreen(false);
     if(capabilities.subscription){
       this.snapshot.neutral=false;this.snapshot.nextAllowedAt=null;
       this.snapshot.currentModel=capabilities.subscription;
       this.snapshot.requestCounts={...INITIAL_SERVICE_STATE.requestCounts};
       this.snapshot.requestLimits={...INITIAL_SERVICE_STATE.requestLimits};
     }else{
-    this.snapshot.neutral=status.neutral;this.snapshot.nextAllowedAt=status.nextAllowedAt;
-    const current=status.providers.find(p=>p.id===(capabilities.brainId??status.currentProviderId));
-    this.snapshot.currentModel=current?.model??null;
-    if(current?.used)this.snapshot.requestCounts=current.used;
-    else if(status.globalUsed)this.snapshot.requestCounts=status.globalUsed;
-    if(current)this.snapshot.requestLimits={per_second:current.limit_per_second??0,per_minute:current.limit_per_minute??0,per_hour:current.limit_per_hour??0,per_day:current.limit_per_day??0};
-    else if(status.globalLimits)this.snapshot.requestLimits=status.globalLimits;
+      this.snapshot.neutral=status.neutral;this.snapshot.nextAllowedAt=status.nextAllowedAt;
+      const current=status.providers.find(p=>p.id===(capabilities.brainId??status.currentProviderId));
+      this.snapshot.currentModel=current?.model??null;
+      this.snapshot.requestCounts=current?.used??status.globalUsed??{...INITIAL_SERVICE_STATE.requestCounts};
+      this.snapshot.requestLimits=current?{per_second:current.limit_per_second??0,per_minute:current.limit_per_minute??0,
+        per_hour:current.limit_per_hour??0,per_day:current.limit_per_day??0}:status.globalLimits??{...INITIAL_SERVICE_STATE.requestLimits};
     }
-    this.snapshot.shell=await this.ports.invoke<ShellSettings>('get_shell_settings');
-    this.capture=await this.ports.invoke<CaptureOptions>('get_capture_settings');
     await this.reconcileCapture();
     await this.publish();
   }

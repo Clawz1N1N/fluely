@@ -38,8 +38,8 @@ export function actionIsActive(action: ButtonAction, state: ServiceSnapshot) {
   }
 }
 
-export function ActionIcon({ action }: { action: ButtonAction }) {
-  const Icon = ICONS[action];
+export function ActionIcon({ action, screenSupported=true }: { action: ButtonAction;screenSupported?:boolean }) {
+  const Icon = action==='screenshot'&&!screenSupported?CameraOff:ICONS[action];
   return <Icon className="h-5 w-5" />;
 }
 
@@ -71,5 +71,5 @@ export function ShellControls({ snapshot, act, actions=SHELL_ACTIONS }: {
     onClick={() => void act(action)}
     style={{backgroundColor:`rgba(${actionIsActive(action,snapshot)?'29,78,216':'23,23,23'},${snapshot.shell.button_opacities[action]??0.28})`}}
     className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/20 text-white hover:border-white/70 disabled:opacity-40"
-  >{action==='screenshot'&&!snapshot.screenSupported?<CameraOff className="size-5"/>:<ActionIcon action={action} />}</button>)}</>;
+  ><ActionIcon action={action} screenSupported={snapshot.screenSupported}/></button>)}</>;
 }

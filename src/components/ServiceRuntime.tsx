@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { emit, listen } from '@tauri-apps/api/event';
+import { emit, emitTo, listen } from '@tauri-apps/api/event';
 import { ServiceController, type CaptureBatch, type AnswerChunk } from '@/lib/overlay/service-controller';
 import { SpeechController, type SpeechSettings } from '@/lib/overlay/speech-controller';
 import { type ServiceSnapshot } from '@/lib/overlay/contracts';
@@ -252,6 +252,7 @@ export default function ServiceRuntime(){
     controller=new ServiceController({
       invoke:invokeService,listen:async(name,handler)=>listen(name,event=>handler(event.payload as never)),
       emit:async(name,payload)=>emit(name,payload),
+      emitAnswer:state=>emitTo('answer','answer-state',state),
       initialize:async()=>{
         await getChatPreferences();
         await invoke('update_shortcuts',{config:getShortcutsConfig()});

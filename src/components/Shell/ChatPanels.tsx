@@ -1,6 +1,6 @@
 import {ArrowUpRight, Camera, CheckCheck, LoaderCircle, MessageCircle, Mic, MicOff, Monitor, MonitorOff, Volume2, VolumeX} from 'lucide-react';
 import type {ServiceSnapshot, ShellAction} from '@/lib/overlay/contracts';
-import {useEffect,useRef,useState} from 'react';
+import {memo,useEffect,useRef,useState,useMemo} from 'react';
 import {Markdown} from '@/components/Markdown';
 import {t,useI18n} from '@/lib/i18n';
 import {conversationEntries,transcriptEntries,type ConversationEntry} from './chat-presentation';
@@ -10,7 +10,7 @@ export function ConversationText({entry,isStreaming=false}:{entry:ConversationEn
   const blocks=[{text:entry.main,bold:true},{text:entry.side,bold:false},{text:entry.speak,bold:true}].filter((block,index,array)=>block.text&&!array.slice(0,index).some(previous=>previous.text===block.text));
   return <div className="space-y-2">{blocks.map((block,index)=><div key={index} className={block.bold?'font-semibold':''}><Markdown isStreaming={isStreaming}>{block.text!}</Markdown></div>)}</div>;
 }
-export function ChatPanels({snapshot}:{snapshot:ServiceSnapshot}) {
+export const ChatPanels=memo(function ChatPanels({snapshot}:{snapshot:ServiceSnapshot}) {
   const {language}=useI18n();
   const conversation=conversationEntries(snapshot);
   const conversationRef=useRef<HTMLElement>(null);
@@ -20,7 +20,7 @@ export function ChatPanels({snapshot}:{snapshot:ServiceSnapshot}) {
     const pane=conversationRef.current;
     if(following.current && pane)pane.scrollTop=pane.scrollHeight;
   },[conversation.length,snapshot.main,snapshot.side,snapshot.speak,snapshot.session?.id,snapshot.sessionRevision]);
-  const time=new Intl.DateTimeFormat(language,{hour:'2-digit',minute:'2-digit'});
+  const time=useMemo(()=>new Intl.DateTimeFormat(language,{hour:'2-digit',minute:'2-digit'}),[language]);
   return <div className="flex min-h-20 flex-1" data-chat-panels>
     <section ref={conversationRef} onScroll={event=>{
       const node=event.currentTarget;
@@ -41,7 +41,7 @@ export function ChatPanels({snapshot}:{snapshot:ServiceSnapshot}) {
       })}
     </section>
   </div>;
-}
+});
 
 interface CaptureControls {
   snapshot: ServiceSnapshot;
@@ -71,14 +71,14 @@ function TranscriptStream({snapshot,channel,act,canSend,canRecord,interactive,le
   const {language}=useI18n();
   const mic=channel==='mic';
   const label=t(mic?'Microphone':'System audio');
-  const entries=transcriptEntries(snapshot.session).filter(event=>event.channel===channel||event.channel==='['+channel+']');
+  const entries=useMemo(()=>transcriptEntries(snapshot.session).filter(event=>event.channel===channel||event.channel==='['+channel+']'),[snapshot.session,channel]);
   const pane=useRef<HTMLDivElement>(null);
   const follow=useRef(true);
   useEffect(()=>{follow.current=true;},[snapshot.session?.id,snapshot.sessionRevision]);
   useEffect(()=>{
     if(follow.current&&pane.current)pane.current.scrollTop=pane.current.scrollHeight;
   },[entries.length,entries[entries.length-1]?.id,snapshot.sessionRevision]);
-  const formatTime=new Intl.DateTimeFormat(language,{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  const formatTime=useMemo(()=>new Intl.DateTimeFormat(language,{hour:'2-digit',minute:'2-digit',second:'2-digit'}),[language]);
   const active=mic?snapshot.micActive:snapshot.systemActive;
   const transcribing=mic?snapshot.micTranscribing:snapshot.systemTranscribing;
   const Icon=mic?(active?Mic:MicOff):(active?Volume2:VolumeX);

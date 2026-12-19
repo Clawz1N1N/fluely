@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ServiceController } from '../src/lib/overlay/service-controller.ts';
+import { ServiceController, companionState } from '../src/lib/overlay/service-controller.ts';
 import { INITIAL_SERVICE_STATE } from '../src/lib/overlay/contracts.ts';
 import { t } from '../src/lib/i18n/index.ts';
 
@@ -294,6 +294,36 @@ test('stopping Listen transcribes the final owned native speech segment exactly 
     assert.equal(f.calls.filter(c=>c.name==='continuous_add_transcript'&&c.args.channel==='[mic]').length,1);
     await f.handlers.get('microphone-input')(finalAudio);
     assert.equal(f.calls.filter(c=>c.name==='continuous_add_transcript'&&c.args.channel==='[mic]').length,1);
+  }finally{await f.controller.stop();}
+});
+
+test('only the answer window receives the archive, compatibility clients receive only completed answers',async()=>{
+  const f=fixture();let answer;f.controller.ports.emitAnswer=async state=>{answer=state;};
+  await f.controller.start();
+  try {
+    const state=f.controller.snapshot;
+    state.history=Array.from({length:100},()=>({role:'user',content:'private document '.repeat(100)}));
+    state.session={id:'secret',events:[{text:'sensitive transcript'}]};
+    state.main='final response';state.busy=true;state.clientIds=['customer'];
+    await f.controller.publish(true);
+    const other=f.events.at(-1).payload;
+    assert.equal(answer.history.length,100);
+    assert.equal(answer.session.id,'secret');
+    assert.equal(other.session,null);assert.deepEqual(other.history,[]);assert.equal(other.main,'');
+    assert.ok(JSON.stringify(other).length<JSON.stringify(answer).length/50);
+    state.busy=false;assert.equal(companionState(state).main,'final response');
+    state.clientIds=[];assert.equal(companionState(state).main,'');
+  } finally {await f.controller.stop();}
+});
+
+test('subscriptions do not inherit an API provider pause or usage count',async()=>{
+  const f=fixture();
+  f.controller.ports.status=async()=>({neutral:true,nextAllowedAt:5000,providers:[],globalUsed:{per_day:30}});
+  f.controller.ports.captureCapabilities=()=>({screen:false,audio:true,subscription:'Codex'});
+  await f.controller.start();
+  try{
+    assert.equal(f.controller.snapshot.currentModel,'Codex');assert.equal(f.controller.snapshot.neutral,false);
+    assert.equal(f.controller.snapshot.nextAllowedAt,null);assert.equal(f.controller.snapshot.requestCounts.per_day,0);
   }finally{await f.controller.stop();}
 });
 

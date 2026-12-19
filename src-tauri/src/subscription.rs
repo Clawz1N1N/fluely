@@ -832,11 +832,12 @@ mod tests {
     fn catalogs_use_visible_models_and_their_advertised_efforts() {
         let codex = codex_models(&serde_json::json!({"models":[
             {"slug":"hidden","visibility":"hide"},
-            {"slug":"gpt-test","visibility":"list","display_name":"Test",
+            {"slug":"gpt-test","visibility":"list","display_name":"Test","input_modalities":["text"],
              "supported_reasoning_levels":[{"effort":"low"},{"effort":"high"}]}
         ]}));
         assert_eq!(codex.len(), 1);
         assert_eq!(codex[0].id, "gpt-test");
+        assert!(!codex[0].supports_images);
         assert_eq!(codex[0].efforts, ["low", "high"]);
         let google = google_models(&serde_json::json!({"configOptions":[
             {"id":"model","options":[{"value":"gemini-test","name":"Gemini Test"}]},

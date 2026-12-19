@@ -1,5 +1,5 @@
 import { t, useI18n } from "@/lib/i18n";
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { emitTo, listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import {invoke} from '@tauri-apps/api/core';
@@ -84,7 +84,7 @@ export function useServiceSnapshot() {
     return()=>{disposed=true;off?.();};
   },[]);
   useEffect(() => subscribeServiceSnapshots({
-    listen: receive => listen<ServiceSnapshot>('service-state', event => receive(event.payload)),
+    listen: receive => listen<ServiceSnapshot>(getCurrentWindow().label==='answer'?'answer-state':'service-state', event => receive(event.payload)),
     requestSnapshot: async () => { await sendShellAction('snapshot'); },
   }, state => {
     setSnapshot(state);
@@ -100,5 +100,6 @@ export function useServiceSnapshot() {
       });setConnectionError(null);return true;
     }catch(error){setConnectionError(error instanceof Error?error.message:t("Не вдалося надіслати дію."));return false;}
   }, []);
-  return { snapshot:{...snapshot,...(nativeShell?{shell:nativeShell}:{}),availability}, act, connectionError };
+  const view=useMemo(()=>({...snapshot,shell:nativeShell??snapshot.shell,availability}),[snapshot,nativeShell,availability]);
+  return { snapshot:view, act, connectionError };
 }

@@ -12,7 +12,7 @@ export function ContextIndicator({snapshot}:{snapshot:ServiceSnapshot}){
   const [model,setModel]=useState<ProviderEntry>(),[preferences,setPreferences]=useState<ChatPreferences>();
   useEffect(()=>{
     let disposed=false;const stops:UnlistenFn[]=[];
-    const refresh=async()=>{const [providers,prefs]=await Promise.all([invoke<ProviderEntry[]>('list_providers'),getChatPreferences()]);if(!disposed){setPreferences(prefs);setModel(providersForSelection(providers,'brain',prefs.selections.brain).sort((a,b)=>a.rank-b.rank)[0]);}};
+    const refresh=async()=>{const [providers,prefs]=await Promise.all([invoke<ProviderEntry[]>('list_providers'),getChatPreferences()]);if(!disposed){setPreferences(prefs);setModel(prefs.use_chatgpt_subscription||prefs.use_google_subscription?undefined:providersForSelection(providers,'brain',prefs.selections.brain).sort((a,b)=>a.rank-b.rank)[0]);}};
     for(const event of ['providers-status','chat-preferences-changed'])void listen(event,()=>void refresh().catch(()=>{})).then(stop=>disposed?stop():stops.push(stop)).catch(()=>{});
     void refresh().catch(()=>{});return()=>{disposed=true;stops.forEach(stop=>stop());};
   },[]);
