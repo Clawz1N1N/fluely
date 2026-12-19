@@ -2,18 +2,19 @@ import {t,useI18n} from '@/lib/i18n';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import { Pause, Play, Square, X } from 'lucide-react';
+import { ArrowUp, AudioLines, ChevronsLeft, ChevronsRight, Eraser, ImagePlus, Pause, PencilLine, Play, ScanLine, Send, Square, X } from 'lucide-react';
 import { useServiceSnapshot } from '@/hooks/useServiceSnapshot';
 import { useShellDrag } from './useShellDrag';
 import { requestCounts } from './ShellControls';
 import { ChatQuickControls } from './ChatQuickControls';
 import { Shimmer } from './Shimmer';
-import {ChatPanels,AudioMeters,TranscriptStreams} from './ChatPanels';
+import {ChatPanels,SendActivity,TranscriptStreams} from './ChatPanels';
 import {SessionPicker} from './SessionPicker';
 import {useAudioLevels} from '@/hooks/useAudioLevels';
 import {ChatAttachments} from './ChatAttachments';
 import {attachmentPrompt,attachmentImages,attachmentFiles,type ChatAttachment} from '@/lib/overlay/document-attachments';
 import {LiveScreen} from '../LiveScreen';
+import './chat.css';
 import {ContextIndicator} from './ContextIndicator';
 
 /** The answer window is a view of the persistent hidden-main service. */
@@ -113,56 +114,88 @@ export const AnswerWindow: React.FC = () => {
     }catch(error){setFocusError(error instanceof Error?error.message:String(error));}
   };
   const wait = snapshot.nextAllowedAt ? Math.max(0, Math.ceil((snapshot.nextAllowedAt - now) / 1000)) : 0;
-  const status = !snapshot.ready ? t('Підключення…') : snapshot.neutral ? (wait ? t('Wait: {seconds} s',{seconds:wait}) : t('Запити призупинено')) : snapshot.busy ? t('Готуємо відповідь…') : snapshot.currentModel ?? t('Готово');
+  const status = !snapshot.ready ? t('Підключення…') : snapshot.sleeping ? t('Sleep mode') : snapshot.neutral ? (wait ? t('Wait: {seconds} s',{seconds:wait}) : t('Запити призупинено')) : snapshot.busy ? t('Готуємо відповідь…') : snapshot.currentModel ?? t('Готово');
+
+  const enabled=interactive&&snapshot.ready&&!snapshot.sleeping;
+  const canSend=enabled&&snapshot.availability.brain;
+  const canScreen=canSend&&snapshot.screenSupported;
+  const counts=requestCounts(snapshot);
+  const playback=[
+    ['tts_seek_back',t('Озвучення назад'),ChevronsLeft],
+    ['tts_pause',snapshot.tts.paused?t('Продовжити озвучення'):t('Пауза озвучення'),snapshot.tts.paused?Play:Pause],
+    ['tts_stop',t('Зупинити озвучення'),Square],
+    ['tts_seek_forward',t('Озвучення вперед'),ChevronsRight],
+  ] as const;
 
   return <div
     ref={chatRef}
-    className="relative flex h-full w-full flex-col overflow-hidden rounded-lg border border-white/50 text-white"
-    style={{ backgroundColor: `rgba(23,23,23,${interactive?1:snapshot.shell.answer_opacity})`,pointerEvents:interactive?'auto':'none',textShadow:interactive?'none':'0 1px 2px #000' }}
+    className="chat-shell"
+    style={{ backgroundColor: `rgba(17,22,30,${interactive?1:snapshot.shell.answer_opacity})`,pointerEvents:interactive?'auto':'none',textShadow:interactive?'none':'0 1px 2px #000' }}
     data-interactive={interactive}
     data-session-revision={snapshot.sessionRevision}
     data-mode={snapshot.shell.ui_mode}
     onKeyDown={event => { if (event.key === 'Escape') { inputRef.current?.blur(); endEditing(); } }}
   >
     <Shimmer enabled={snapshot.shell.shimmer} speed={snapshot.shell.shimmer_speed}/>
-    <div className="flex cursor-move items-center justify-between border-b border-white/20 px-3 py-2" {...(interactive?drag.handlers:{})}>
-      <span className="text-xs font-medium">Fluely {interactive?`· ${t('Interaction · Escape to finish')}`:''}</span>
-      <div className="flex items-center gap-2">
-        <span className="text-[10px] text-white/60" id="rate-limit-status" aria-live="polite" title={requestCounts(snapshot)}>{status} · {requestCounts(snapshot)}</span>
-        <button type="button" className="rounded p-1 hover:bg-neutral-700" onClick={() => void close()} aria-label={t("Закрити відповідь")}><X className="h-4 w-4" /></button>
+    <div className="chat-header" {...(interactive?drag.handlers:{})}>
+      <AudioLines size={17} className="text-teal-300"/><strong>Fluely</strong>
+      <span className="min-w-0 flex-1 truncate text-[11px] text-white/70" id="rate-limit-status"
+        aria-live="polite" title={status+' · '+counts}>{status} · {counts}</span>
+      <div className="flex items-center" aria-label={t('Speech playback')}>
+        {playback.map(([action,label,Icon])=><button key={action} type="button" className="chat-icon"
+          aria-label={label} title={label} onClick={()=>void act(action)}
+          disabled={!interactive||(!snapshot.tts.speaking&&!snapshot.tts.paused)}><Icon size={14}/></button>)}
       </div>
+      <span className="chat-shortcut" aria-label={t('Chat interaction shortcut')}
+        title={t('Use this shortcut to move, resize or type in the chat. Press Escape to finish.')}>
+        {interactive?t('Interaction · Escape to finish'):interactionShortcut}
+      </span>
+      <button type="button" className="chat-icon" onClick={() => void close()} aria-label={t('Закрити відповідь')}><X size={16}/></button>
     </div>
-    {(connectionError || focusError || snapshot.error) && <p role="alert" className="px-3 py-1 text-xs text-red-300">{connectionError ?? focusError ?? snapshot.error}</p>}
+    {(connectionError || focusError || snapshot.error) && <p role="alert" className="mx-3 mt-1 max-h-16 shrink-0 overflow-auto break-words rounded-lg bg-rose-500/10 px-3 py-1 text-xs text-rose-200">{connectionError ?? focusError ?? snapshot.error}</p>}
     <ChatPanels snapshot={snapshot}/>
-    <TranscriptStreams snapshot={snapshot}/>
-    <div className="flex shrink-0 items-center justify-between px-2">
-      <AudioMeters microphone={levels.microphone} system={levels.system}/>
-        <div className="flex gap-2" aria-label={t('Speech playback')}>
-          <button type="button" title={t("Назад")} aria-label={t("Озвучення назад")} onClick={() => void act('tts_seek_back')}>«</button>
-          <button type="button" aria-label={snapshot.tts.paused ? t("Продовжити озвучення") : t("Пауза озвучення")} onClick={() => void act('tts_pause')} disabled={!snapshot.tts.speaking && !snapshot.tts.paused}>{snapshot.tts.paused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}</button>
-          <button type="button" aria-label={t("Зупинити озвучення")} onClick={() => void act('tts_stop')}><Square className="h-3 w-3" /></button>
-          <button type="button" title={t("Вперед")} aria-label={t("Озвучення вперед")} onClick={() => void act('tts_seek_forward')}>»</button>
-        </div>
-    </div>
-    <div className="flex shrink-0 flex-wrap gap-1 px-2 pb-1 text-[10px]">
-      <button type="button" disabled={!interactive||!snapshot.ready||snapshot.sleeping||!snapshot.availability.brain} className="rounded border border-white/20 px-1.5 py-1 disabled:opacity-40" title={sendShortcuts.send_transcript} onClick={()=>void act('send_transcript')}>{t('Send transcript now')}</button>
-      <button type="button" disabled={!interactive||!snapshot.ready||snapshot.sleeping||!snapshot.availability.brain} className="rounded border border-white/20 px-1.5 py-1 disabled:opacity-40" title={sendShortcuts.send_screen} onClick={()=>void act('send_screen')}>{t('Send screenshot now')}</button>
+    <SendActivity key={snapshot.session?.id} lastSent={snapshot.lastSent}/>
+    <TranscriptStreams snapshot={snapshot} interactive={enabled} canRecord={snapshot.availability.stt}
+      canSend={canSend} act={act} levels={levels} shortcuts={sendShortcuts}/>
+    <div className="chat-tools">
+      <SessionPicker interactive={interactive} sessionId={snapshot.session?.id} title={snapshot.session?.title} act={act}/>
+      <button type="button" className="chat-icon" disabled={!canSend||(!snapshot.micActive&&!snapshot.systemActive)}
+        aria-label={t('Send transcript now')} title={[t('Send transcript now'),sendShortcuts.send_transcript].filter(Boolean).join(' · ')}
+        onClick={()=>void act('send_transcript')}><Send size={14}/></button>
+      <button type="button" className="chat-icon" role="switch" aria-checked={snapshot.continuous}
+        title={t('Auto Mode')} aria-label={t('Auto Mode')}
+        disabled={!enabled||(!snapshot.continuous&&(!canSend||(!snapshot.screenSupported&&!snapshot.availability.stt)))}
+        onClick={()=>void act('continuous')}><ScanLine size={16}/></button>
+      <button type="button" className="chat-icon" role="switch" aria-checked={snapshot.screenMarksEnabled}
+        disabled={!enabled} title={t('Screen annotations')} aria-label={t('Screen annotations')}
+        onClick={()=>void act('screen_marks')}><PencilLine size={15}/></button>
+      {snapshot.screenMarksEnabled&&<button type="button" className="chat-icon" disabled={!enabled}
+        title={t('Clear annotations')} aria-label={t('Clear annotations')} onClick={()=>void act('clear_screen_marks')}>
+        <Eraser size={15}/>
+      </button>}
+      <button type="button" className="chat-icon" role="switch" aria-checked={snapshot.allowScreenCapture}
+        disabled={!enabled||(!canScreen&&!snapshot.allowScreenCapture)}
+        title={t('Allow AI screenshots')} aria-label={t('Allow AI screenshots')} onClick={()=>void act('allow_screen_capture')}>
+        <ImagePlus size={16}/>
+      </button>
       <LiveScreen disabled={!interactive} inactive={!snapshot.answerVisible||snapshot.sleeping}/>
-      <button type="button" role="switch" aria-checked={snapshot.screenMarksEnabled} disabled={!interactive||snapshot.sleeping} className="rounded border border-white/20 px-1.5 py-1 aria-checked:bg-sky-700 disabled:opacity-40" onClick={()=>void act('screen_marks')}>{t('Screen annotations')}</button>
-      {snapshot.screenMarksEnabled&&<button type="button" disabled={!interactive||snapshot.sleeping} className="rounded border border-white/20 px-1.5 py-1 disabled:opacity-40" onClick={()=>void act('clear_screen_marks')}>{t('Clear annotations')}</button>}
-      <button type="button" role="switch" aria-checked={snapshot.allowScreenCapture} disabled={!interactive||snapshot.sleeping} className="rounded border border-white/20 px-1.5 py-1 aria-checked:bg-sky-700 disabled:opacity-40" onClick={()=>void act('allow_screen_capture')}>{t('Allow AI screenshots')}</button>
+      <ContextIndicator snapshot={snapshot}/>
     </div>
-    <SessionPicker interactive={interactive} sessionId={snapshot.session?.id} title={snapshot.session?.title} act={act}/>
-    <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 px-2"><ChatAttachments attachments={attachments} onChange={setAttachments} onLoading={setAttachmentsLoading} onError={setFocusError} disabled={!interactive||snapshot.busy} scopeKey={`${snapshot.session?.id??'new'}:${snapshot.sessionRevision}`} dropTarget={chatRef}/><ContextIndicator snapshot={snapshot}/></div>
-    <form className="flex gap-2 border-t border-neutral-700 p-2" onSubmit={event => { event.preventDefault(); void sendQuestion(); }}>
-      <input
-        ref={inputRef} value={input} tabIndex={-1} onChange={event => setInput(event.target.value)}
-        readOnly={!interactive}
-        placeholder={interactive?t("Запитайте…"):t('{shortcut} — move and type',{shortcut:interactionShortcut})} aria-label={t("Запит до помічника")}
-        className="min-w-0 flex-1 rounded border border-white/20 bg-transparent px-2 py-1 text-sm outline-none"
-      />
-      <button type="submit" disabled={attachmentsLoading || (!input.trim()&&!attachments.length) || !snapshot.ready || !snapshot.availability.brain || snapshot.sleeping} className="rounded bg-blue-600 px-3 py-1 text-sm disabled:opacity-40">{t("Надіслати")}</button>
-    </form>
-    <ChatQuickControls interactive={interactive} shortcut={<span className="max-w-[35%] shrink-0 text-right text-[10px] leading-tight text-white/60" aria-label={t('Chat interaction shortcut')}>{interactionShortcut} · {interactive?t('Interaction · Escape to finish'):t('Move and type')}</span>}/>
+    <div className="chat-composer">
+      <ChatAttachments attachments={attachments} onChange={setAttachments} onLoading={setAttachmentsLoading}
+        onError={setFocusError} disabled={!interactive||snapshot.busy}
+        scopeKey={`${snapshot.session?.id??'new'}:${snapshot.sessionRevision}`} dropTarget={chatRef}/>
+      <form className="flex min-w-0 flex-1 items-center gap-2" onSubmit={event => { event.preventDefault(); void sendQuestion(); }}>
+        <input
+          ref={inputRef} value={input} tabIndex={interactive?0:-1} onChange={event => setInput(event.target.value)}
+          readOnly={!interactive}
+          placeholder={interactive?t('Запитайте…'):t('{shortcut} — move and type',{shortcut:interactionShortcut})} aria-label={t('Запит до помічника')}
+          className="min-w-0 flex-1 bg-transparent px-1 py-1 text-sm outline-none"
+        />
+        <button type="submit" disabled={attachmentsLoading || (!input.trim()&&!attachments.length) || !canSend}
+          className="chat-submit" title={t('Send')} aria-label={t('Send')}><ArrowUp size={17}/></button>
+      </form>
+    </div>
+    <ChatQuickControls interactive={interactive}/>
   </div>;
 };

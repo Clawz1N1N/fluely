@@ -46,6 +46,8 @@ mod microphone;
 #[cfg(desktop)]
 mod audio_levels;
 #[cfg(desktop)]
+mod audio_segment;
+#[cfg(desktop)]
 mod app_icon;
 #[cfg(desktop)]
 mod file_picker;
@@ -145,6 +147,7 @@ fn run_desktop() {
         .manage(AudioState::default())
         .manage(local_engines::LocalEngineState::default())
         .manage(microphone::MicrophoneState::default())
+        .manage(audio_segment::SegmentState::default())
         .manage(sleep::SleepState::default())
         .manage(identity::IdentityState::default())
         .manage(app_icon::AppIconState::default())
@@ -206,6 +209,9 @@ fn run_desktop() {
             microphone::list_microphone_devices,
             microphone::get_microphone_status,
             microphone::start_microphone,
+            audio_segment::flush_audio_segment,
+            continuous::discard_capture_channel,
+            subscription::subscription_models,
             microphone::stop_microphone,
             file_picker::pick_local_engine_file,
             identity::get_identity_status,

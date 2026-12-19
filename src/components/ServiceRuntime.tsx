@@ -110,7 +110,11 @@ export async function* answer(batch:CaptureBatch,history:ServiceSnapshot['histor
       '[Image order]\n'+batch.frames.slice(-10).map((frame,index)=>String(index+1)+': '+(frame.monitor==='attachment'?'attachment':'monitor '+frame.monitor)).join('\n'),
     ];
     const command=preferences.use_google_subscription?'ask_google_subscription':'ask_chatgpt_subscription';
-    const reply=await invoke<string>(command,{prompt:messages.join('\n\n'),images:batch.frames.slice(-10).map(frame=>frame.jpeg_base64)});
+    const google=preferences.use_google_subscription;
+    const reply=await invoke<string>(command,{
+      model:(google?preferences.agy_model:preferences.codex_model)||undefined,
+      reasoningEffort:(google?preferences.agy_effort:preferences.codex_effort)||undefined,
+      prompt:messages.join('\n\n'),images:batch.frames.slice(-10).map(frame=>frame.jpeg_base64)});
     if(signal.aborted)throw new DOMException('Aborted','AbortError');
     yield reply;return;
   }
@@ -255,6 +259,15 @@ export default function ServiceRuntime(){
         await migrateSelectedProviders();configure(await invoke<SpeechSettings>('get_tts_settings'));
       },
       status:()=>providerStatus(),answer,transcribe,
+      captureCapabilities:status=>{
+        const prefs=cachedChatPreferences();
+        const candidates=providersForSelection(status.providers,'brain',prefs?.selections.brain).sort((a,b)=>a.rank-b.rank);
+        const subscription=prefs?.use_chatgpt_subscription?prefs.codex_model||'Codex':
+          prefs?.use_google_subscription?prefs.agy_model||'Antigravity':undefined;
+        return {subscription,brainId:candidates[0]?.id,
+          screen:prefs?.use_chatgpt_subscription?prefs.codex_images!==false:!!(prefs?.use_google_subscription||candidates[0]?.supports_images),
+          audio:providersForSelection(status.providers,'stt',prefs?.selections.stt).length>0};
+      },
       sessions:nativeSessionStore(invokeService),
       resetContext:()=>sceneMemory.clear(),
       speech:{configure,begin:()=>speech.begin(),update:(text,final)=>speech.update(text,final),stop:()=>speech.stop(),pause:()=>speech.pause(),seek:delta=>speech.seek(delta),
@@ -271,7 +284,7 @@ export default function ServiceRuntime(){
     window.addEventListener('storage',selection);
     let disposed=false,stopPreferences:(()=>void)|undefined;
     let lastTts=JSON.stringify(cachedChatPreferences()?.selections.tts);
-    void listenChatPreferences(value=>{const next=JSON.stringify(value.selections.tts);if(lastTts!==next)service.ports.speech.stop();lastTts=next;}).then(off=>{if(disposed)off();else stopPreferences=off;}).catch(error=>service.setError(error));
+    void listenChatPreferences(value=>{const next=JSON.stringify(value.selections.tts);if(lastTts!==next)service.ports.speech.stop();lastTts=next;if(service.snapshot.ready)void service.refreshStatus().catch(error=>service.setError(error));}).then(off=>{if(disposed)off();else stopPreferences=off;}).catch(error=>service.setError(error));
     return()=>{disposed=true;stopPreferences?.();window.removeEventListener('storage',selection);window.speechSynthesis?.removeEventListener('voiceschanged',voices);void service.stop();};
   },[service]);
   return null;

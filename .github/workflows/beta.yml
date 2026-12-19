@@ -51,7 +51,12 @@ jobs:
       - if: matrix.target == 'linux-x64'
         run: npm run check && npm test
       - if: matrix.target == 'windows-x64'
-        run: node --test tests/stop-session.test.mjs
+        run: |
+          node --test tests/stop-session.test.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --release --locked --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol --lib
       - if: matrix.bundle == 'apk'
         run: |
           rustup target add aarch64-linux-android
@@ -91,8 +96,6 @@ jobs:
           codesign --force --deep --sign - --entitlements src-tauri/entitlements.plist "$app"
           codesign --verify --deep --strict "$app"
           ditto -c -k --keepParent "$app" artifacts/Fluely_${{ matrix.target }}.app.zip
-      - if: matrix.target == 'windows-x64'
-        run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol --lib
       - if: matrix.target == 'windows-x64'
         shell: pwsh
         run: |

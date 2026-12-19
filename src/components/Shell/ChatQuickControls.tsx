@@ -5,20 +5,31 @@ import { t, useI18n } from '@/lib/i18n';
 import { getAllSystemPrompts } from '@/lib/database';
 import { LANGUAGES } from '@/lib/response-settings.constants';
 import { listenChatPreferences, updateChatPreferences } from '@/lib/overlay/chat-preferences';
-import { isLocalProvider, providersForSelection, modelDisplayName, type ChatPreferences, type ModelSource } from '@/lib/overlay/chat-preferences-core';
+import { modelDisplayName, type ChatPreferences, type ModelSource } from '@/lib/overlay/chat-preferences-core';
 import type { ProviderEntry, ProviderKind } from '@/lib/overlay/provider-types';
 import type { SystemPrompt } from '@/types';
 import type { LocalEngineConfig } from '@/lib/overlay/local-engine-client';
 import {providerConfigurationKey} from '@/lib/overlay/neural-availability';
 
-const sourceLabels:Record<ModelSource,[string,string,string]>={auto:['Auto','Авто','Авто'],cloud:['Cloud','Хмара','Облако'],local:['Local','Локально','Локально'],system:['System','Система','Система']};
-const kindLabels:Record<ProviderKind,[string,string,string]>={brain:['Reasoning','Міркування','Рассуждение'],stt:['STT','STT','STT'],tts:['TTS','TTS','TTS'],vision:['Vision','Зір','Зрение']};
-const button='rounded px-1 py-1 text-[10px] text-white/60 hover:text-white disabled:opacity-40';
-const choice='w-full rounded px-2 py-1.5 text-left text-xs hover:bg-white/10';
-type Panel='prompt'|'language'|'length'|ProviderKind|null;
-export function ChatQuickControls({interactive,shortcut}:{interactive:boolean;shortcut?:React.ReactNode}){
-  const {language}=useI18n();
-  const tr=(value:[string,string,string])=>value[language==='uk'?1:language==='ru'?2:0];
+import { Brain, Check, ChevronDown, ChevronLeft, ChevronRight, Cpu, KeyRound, SlidersHorizontal, X } from 'lucide-react';
+import { accountChoices, accountForModel, activeModel, preferredModel, type Account } from './chat-selector';
+
+const titles = {
+  provider:'Provider & API account', model:'Model', effort:'Reasoning effort', settings:'Chat settings',
+  prompt:'Prompt', language:'Response Language', length:'Response Length',
+  stt:'Speech recognition', tts:'Speech playback', vision:'Vision',
+};
+type Panel = keyof typeof titles;
+type Subscription = 'chatgpt'|'google';
+interface SubscriptionModel {id:string; name:string; efforts:string[]; supports_images:boolean}
+const subscriptionNames = {chatgpt:'ChatGPT · Codex', google:'Google · Antigravity'};
+const lengths:Record<string,string> = {auto:'Auto',short:'Short',medium:'Balanced',detailed:'Detailed'};
+
+export function ChatQuickControls({interactive}:{interactive:boolean}) {
+  useI18n();
+  const root=useRef<HTMLDivElement>(null);
+  const [subscriptions,setSubscriptions]=useState<Partial<Record<Subscription,SubscriptionModel[]>>>({});
+  const [loadingModels,setLoadingModels]=useState(false);
   const [preferences,setPreferences]=useState<ChatPreferences>();
   const [providers,setProviders]=useState<ProviderEntry[]>([]);
   const providerKey=useRef('');
@@ -26,8 +37,7 @@ export function ChatQuickControls({interactive,shortcut}:{interactive:boolean;sh
   const [piperAvailable,setPiperAvailable]=useState(false);
   const [nativeTts,setNativeTts]=useState({backend:'system',voice:''});
   const [prompts,setPrompts]=useState<SystemPrompt[]>([]);
-  const [panel,setPanel]=useState<Panel>(null);
-  const [source,setSource]=useState<ModelSource>('cloud');
+  const [panel,setPanel]=useState<Panel|null>(null);
   const [search,setSearch]=useState('');
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
   const [customEffort,setCustomEffort]=useState('');
@@ -36,7 +46,6 @@ export function ChatQuickControls({interactive,shortcut}:{interactive:boolean;sh
     if(results[1].status==='fulfilled')setLocalConfigs(results[1].value);
     if(results[2].status==='fulfilled'){setNativeTts(results[2].value);setPiperAvailable(results[2].value.voice.toLowerCase().endsWith('.onnx'));}
   };
-  const candidates=(kind:ProviderKind,next:ModelSource)=>providersForSelection(providers.map(p=>({...p,enabled:p.enabled||p.id.startsWith('fluely-local-')&&localConfigs.some(c=>p.id===`fluely-local-${c.kind}`&&!!c.model_path&&!!c.executable)})),kind,{source:next,provider_id:null});
   useEffect(()=>{let disposed=false,off:(()=>void)|undefined;
     void listenChatPreferences(value=>{if(!disposed)setPreferences(value);}).then(stop=>{if(disposed)stop();else off=stop;}).catch(error=>setError(String(error)));
     return()=>{disposed=true;off?.();};},[]);
@@ -45,17 +54,39 @@ export function ChatQuickControls({interactive,shortcut}:{interactive:boolean;sh
     void listen<{providers:ProviderEntry[]}>('providers-status',event=>{const next=providerConfigurationKey(event.payload.providers);if(next!==providerKey.current){providerKey.current=next;if(!disposed)setProviders(event.payload.providers);}}).then(stop=>{if(disposed)stop();else stops.push(stop);}).catch(()=>{});
     for(const name of ['local-engine-status','neural-settings-changed'])void listen(name,reload).then(stop=>{if(disposed)stop();else stops.push(stop);}).catch(()=>{});
     return()=>{disposed=true;stops.forEach(stop=>stop());};},[]);
-  const run=async(operation:()=>Promise<unknown>,close=true)=>{setBusy(true);setError('');try{await operation();if(close)setPanel(null);}catch(error){setError(error instanceof Error?error.message:String(error));}finally{setBusy(false);}};
+  const run=async(operation:()=>Promise<unknown>,close=true)=>{setBusy(true);setError('');try{await operation();if(close)setPanel(null);}catch(error){setError(t(error instanceof Error?error.message:String(error)));}finally{setBusy(false);}};
   const patch=async(value:Parameters<typeof updateChatPreferences>[0])=>setPreferences(await updateChatPreferences(value));
-  const open=(next:Panel)=>{setPanel(panel===next?null:next);setSearch('');setCustomEffort('');setError('');
-    if(next==='prompt')void getAllSystemPrompts().then(setPrompts).catch(error=>setError(String(error)));
-    if(next&&['brain','stt','tts','vision'].includes(next)){const kind=next as ProviderKind;setSource(preferences?.selections[kind]?.source??'cloud');void refresh().catch(error=>setError(String(error)));}
+  const subscription=preferences?.use_chatgpt_subscription?'chatgpt':preferences?.use_google_subscription?'google':null;
+  useEffect(()=>{
+    if(!subscription||subscriptions[subscription]||(panel!=='model'&&panel!=='effort'))return;
+    let disposed=false;
+    setLoadingModels(true);
+    void invoke<SubscriptionModel[]>('subscription_models',{provider:subscription}).then(models=>{
+      if(!disposed)setSubscriptions(previous=>({...previous,[subscription]:models}));
+    }).catch(reason=>{
+      if(!disposed)setError(t(String(reason)));
+    }).finally(()=>{if(!disposed)setLoadingModels(false);});
+    return()=>{disposed=true;};
+  },[subscription,panel,subscriptions]);
+  useEffect(()=>{
+    if(!panel)return;
+    const dismiss=(event:PointerEvent)=>{
+      if(!root.current?.contains(event.target as Node))setPanel(null);
+    };
+    document.addEventListener('pointerdown',dismiss);
+    return()=>document.removeEventListener('pointerdown',dismiss);
+  },[panel]);
+  const open=(next:Panel)=>{
+    setPanel(panel===next?null:next);
+    setSearch('');setCustomEffort('');setError('');
+    if(next==='settings'||next==='prompt')void getAllSystemPrompts().then(setPrompts).catch(reason=>setError(String(reason)));
+    if(next!=='language'&&next!=='length'&&next!=='prompt')void refresh().catch(reason=>setError(String(reason)));
   };
   const selectModel=async(kind:ProviderKind,source:ModelSource,provider_id:string|null)=>{
     if(source==='local'&&provider_id?.startsWith('fluely-local-')&&!providers.find(p=>p.id===provider_id)?.enabled)await invoke('start_local_engine',{kind:provider_id.slice('fluely-local-'.length)});
     if(kind==='stt'&&source==='system'&&!provider_id){
       const installed=await invoke<Array<{id:string;name:string}>>('list_system_stt_languages');
-      if(!installed.length)throw new Error(tr(['No offline Windows speech language is installed.','Не встановлено жодної мови офлайн-розпізнавання Windows.','Не установлен ни один язык офлайн-распознавания Windows.']));
+      if(!installed.length)throw new Error(t('No offline Windows speech language is installed.'));
       const locale=await invoke<string>('get_system_locale');const selected=installed.find(p=>p.id.toLowerCase()===locale.toLowerCase())??installed.find(p=>p.id.toLowerCase().startsWith(locale.split(/[-_]/)[0].toLowerCase()))??installed[0];
       provider_id=`system-stt:${selected.id}`;
       await invoke('upsert_provider',{provider:{id:provider_id,kind:'stt',preset:'system-stt',base_url:'http://localhost',model:selected.id,model_display_name:selected.name,provider_name:'Windows STT',supports_images:false,rank:0,enabled:true,limit_per_second:0,limit_per_minute:0,limit_per_hour:0,limit_per_day:0,curl:null,streaming:false,response_content_path:'text',variables:{},secret_keys:[]}});
@@ -65,52 +96,170 @@ export function ChatQuickControls({interactive,shortcut}:{interactive:boolean;sh
       await invoke('update_vision_settings',{settings:{...settings,vision_provider_id:provider_id,method:'semantic',mode:source==='system'?'ocr+ui':'full'}});
     }
     await patch({selections:{[kind]:{source,provider_id}},...(kind==='brain'?{use_chatgpt_subscription:false,use_google_subscription:false}:{})});
-    // Keep the reasoning panel open to offer the selected model's effort controls.
     await refresh();
   };
-  const sourceChoice=(kind:ProviderKind,next:ModelSource)=>{
-    const models=candidates(kind,next);
-    if((next==='system'&&(kind!=='stt'||models.length<=1))||next==='auto'||(next==='local'&&models.length+(kind==='tts'&&piperAvailable?1:0)<=1)){setSource(next);void run(()=>selectModel(kind,next,models.length===1?models[0].id:null),kind!=='brain');}
-    else{setSource(next);setSearch('');}
+  const selectSubscription=async(provider:Subscription)=>{
+    if(provider===subscription)return;
+    const signedIn=await invoke<boolean>(provider==='chatgpt'?'chatgpt_subscription_status':'google_subscription_status');
+    if(!signedIn)throw new Error(provider==='chatgpt'?'Sign in with ChatGPT in AI settings first.':'Sign in to Antigravity with your Google account and verify agy usage first.');
+    await patch({use_chatgpt_subscription:provider==='chatgpt',use_google_subscription:provider==='google'});
   };
-  const selectedProvider=(kind:ProviderKind)=>providers.find(provider=>provider.id===preferences?.selections[kind]?.provider_id)??providersForSelection(providers,kind,preferences?.selections[kind]).sort((a,b)=>a.rank-b.rank)[0];
-  const currentBrain=selectedProvider('brain');
-  const efforts=currentBrain?.reasoning_efforts?.length?currentBrain.reasoning_efforts:['off','low','medium','high','xhigh','max'];
-  const saveEffort=(effort:string)=>{if(!currentBrain)return;void run(async()=>{
-    await invoke('upsert_provider',{provider:{...currentBrain,reasoning_effort:effort,reasoning_efforts:[...new Set([...efforts,effort])]}});await refresh();
-  },false);};
-  const promptLabel=preferences?.prompt_id?.startsWith('mode:')?preferences.mode_prompts.find(p=>`mode:${p.modelId}`===preferences.prompt_id)?.title:undefined;
-  const kinds=['brain','stt','tts','vision'] as const;
-  const modelLabel=(kind:ProviderKind)=>{if(kind==='brain'&&preferences?.use_chatgpt_subscription)return 'ChatGPT · Codex';if(kind==='brain'&&preferences?.use_google_subscription)return 'Google · Antigravity';const provider=selectedProvider(kind);if(provider)return modelDisplayName(provider);const source=preferences?.selections[kind]?.source;if(kind==='tts'&&(source==='system'||(!source&&nativeTts.backend==='system')))return nativeTts.voice||t('System voice');if(kind==='tts'&&source==='local'&&piperAvailable)return 'Piper';if(kind==='vision'&&source==='system')return 'OCR/UI';return t('Not configured');};
-  const summary=[...kinds.map(kind=>`${tr(kindLabels[kind])}: ${modelLabel(kind)}${kind==='brain'&&currentBrain?` (${currentBrain.reasoning_effort??'off'})`:''}`),`${tr(['Language','Мова','Язык'])}: ${preferences?.response_language??'auto'}`,`${tr(['Length','Довжина','Длина'])}: ${preferences?.response_length??'auto'}`].join(' · ');
-  return <div className="relative min-w-0 w-full px-2 pb-1" aria-label={tr(['Chat settings','Налаштування чату','Настройки чата'])}>
-    <div className="flex flex-wrap items-center gap-x-1">
-      <button disabled={!interactive||busy||!preferences} type="button" className={button} aria-expanded={panel==='prompt'} onClick={()=>open('prompt')}>{promptLabel?t(promptLabel):tr(['Prompt','Шаблон','Шаблон'])}</button>
-      <button disabled={!interactive||busy||!preferences} type="button" className={button} aria-expanded={panel==='language'} onClick={()=>open('language')}>{tr(['Language','Мова','Язык'])}</button>
-      <button disabled={!interactive||busy||!preferences} type="button" className={button} aria-expanded={panel==='length'} onClick={()=>open('length')}>{tr(['Length','Довжина','Длина'])}</button>
-      {kinds.map(kind=><button key={kind} disabled={!interactive||busy||!preferences} type="button" className={button} aria-expanded={panel===kind} onClick={()=>open(kind)} title={modelLabel(kind)}>{tr(kindLabels[kind])}</button>)}
-    </div>
-    <div className="flex min-w-0 items-end justify-between gap-2"><span aria-label={t('Selected models')} title={summary} className="min-w-0 flex-1 break-words text-[10px] leading-tight text-white/60">{summary}</span>{shortcut}</div>
-    {interactive&&panel&&preferences&&<div className="absolute bottom-full left-2 right-2 z-20 mb-1 max-h-72 overflow-auto rounded-lg border border-white/25 bg-neutral-900 p-2 shadow-xl" role="region">
-      <div className="mb-1 flex items-center justify-between text-xs font-medium"><span>{panel==='prompt'?tr(['Prompt template','Шаблон інструкції','Шаблон инструкции']):panel==='language'?tr(['Response language','Мова відповіді','Язык ответа']):panel==='length'?tr(['Response length','Довжина відповіді','Длина ответа']):tr(kindLabels[panel])}</span><button type="button" className={button} onClick={()=>setPanel(null)} aria-label={t('Close')}>×</button></div>
-      {error&&<p role="alert" className="py-1 text-xs text-red-300">{error}</p>}
+
+  const selection=preferences?.selections.brain;
+  const accounts=accountChoices(providers,'brain',localConfigs);
+  const currentBrain=activeModel(providers,'brain',selection);
+  const account=accountForModel(accounts,currentBrain?.id);
+  const automatic=!selection?.provider_id;
+  const cliModels=subscription?subscriptions[subscription]??[]:[];
+  const modelId=(subscription==='chatgpt'?preferences?.codex_model:preferences?.agy_model)??'';
+  const cliModel=cliModels.find(item=>item.id===modelId);
+  const providerName=subscription?subscriptionNames[subscription]:
+    automatic?[t('Auto'),account?.label].filter(Boolean).join(' · '):account?.label??t('Not configured');
+  const modelName=subscription?cliModel?.name||modelId||t('Default'):currentBrain?modelDisplayName(currentBrain):t('Not configured');
+  const effort=subscription?(subscription==='chatgpt'?preferences?.codex_effort:preferences?.agy_effort)??'':currentBrain?.reasoning_effort??'off';
+  const efforts=subscription?['',...(cliModel?.efforts??[])]:
+    currentBrain?.reasoning_efforts?.length?currentBrain.reasoning_efforts:['off','low','medium','high','xhigh','max'];
+  const effortName=(value:string)=>!value?t('Default'):value==='off'?t('Off'):value;
+  const chooseSubscriptionModel=(model:string)=>patch(subscription==='chatgpt'?
+    {codex_model:model,codex_effort:'',codex_images:cliModels.find(item=>item.id===model)?.supports_images??true}:{agy_model:model,agy_effort:''});
+  const saveEffort=async(value:string)=>{
+    if(subscription)return patch(subscription==='chatgpt'?{codex_effort:value}:{agy_effort:value});
+    if(!currentBrain)return;
+    await invoke('upsert_provider',{provider:{...currentBrain,reasoning_effort:value,reasoning_efforts:[...new Set([...efforts,value])]}});
+    await refresh();
+  };
+
+  const matches=(...values:(string|undefined)[])=>values.join(' ').toLowerCase().includes(search.trim().toLowerCase());
+  const visibleAccounts=accounts.filter(item=>matches(item.label,item.source));
+  const visibleModels=account?.models.filter(model=>matches(model.model,model.model_display_name))??[];
+  const visibleCliModels=cliModels.filter(item=>matches(item.name,item.id));
+  const chooseAccount=(item:Account)=>selectModel('brain',item.source,preferredModel(item,currentBrain).id);
+  const choice=(key:string,label:string,selected:boolean,action:()=>Promise<unknown>,detail?:string)=>
+    <button type="button" key={key} disabled={busy} className="chat-choice" aria-pressed={selected} onClick={()=>void run(action)}>
+      <span className="min-w-0 break-words">{label}</span>
+      {detail&&<span className="ml-auto text-[11px] text-white/55">{detail}</span>}
+      {selected&&<Check size={14} className="text-teal-200"/>}
+    </button>;
+  const searchField=(label:string)=><input autoFocus type="search" className="chat-field mb-1 w-full"
+    placeholder={label} aria-label={label} value={search} onChange={event=>setSearch(event.target.value)}/>;
+  const empty=<p className="p-2 text-xs text-white/70">{t(search?'No results':'No saved models available. Configure this source in Settings.')}</p>;
+  const selectedModel=(kind:ProviderKind)=>{
+    const selected=preferences?.selections[kind];
+    const source=selected?.source;
+    if(kind==='tts'&&(source==='system'||(!source&&nativeTts.backend==='system')))return nativeTts.voice||t('System voice');
+    if(kind==='tts'&&source==='local'&&!selected?.provider_id&&piperAvailable)return 'Piper';
+    if(kind==='vision'&&source==='system')return 'OCR/UI';
+    const model=activeModel(providers,kind,selected);
+    return model?modelDisplayName(model):t('Not configured');
+  };
+  const auxiliaryModels=(kind:'stt'|'tts'|'vision')=>{
+    const selected=preferences?.selections[kind];
+    const saved=accountChoices(providers,kind,localConfigs);
+    const rows=saved.flatMap(item=>item.models.filter(model=>matches(item.label,model.model,model.model_display_name))
+      .map(model=>choice(model.id,modelDisplayName(model),selected?.provider_id===model.id,()=>selectModel(kind,item.source,model.id),item.label+' · '+t(item.source==='local'?'Local':item.source==='system'?'System':'Cloud'))));
+    return <>
+      {searchField(t('Search models'))}
+      {!search&&<>
+        {choice('auto',t('Auto'),!selected||selected.source==='auto',()=>selectModel(kind,'auto',null))}
+        {(kind!=='stt'||!saved.some(item=>item.source==='system'))&&choice('system',kind==='vision'?'OCR/UI':t(kind==='tts'?'System voice':'System dictation'),
+          selected?.source==='system',()=>selectModel(kind,'system',null))}
+        {kind==='tts'&&piperAvailable&&choice('piper','Piper',selected?.source==='local'&&!selected.provider_id,()=>selectModel(kind,'local',null))}
+      </>}
+      {rows.length?rows:empty}
+    </>;
+  };
+
+  const prompt=preferences?.mode_prompts.find(item=>'mode:'+item.modelId===preferences.prompt_id);
+  const selectedPrompt=prompts.find(item=>'user:'+item.id===preferences?.prompt_id);
+  const language=LANGUAGES.find(item=>item.id===preferences?.response_language);
+  const settings={
+    prompt:prompt?t(prompt.title):selectedPrompt?.name??t('Default'),
+    language:language?t(language.name):t('Auto'),
+    length:t(lengths[preferences?.response_length??'auto']),
+    stt:selectedModel('stt'),tts:selectedModel('tts'),vision:selectedModel('vision'),
+  };
+  const inputs=[
+    ['provider',providerName,KeyRound],
+    ['model',modelName,Cpu],
+    ['effort',!subscription&&!currentBrain?'—':effortName(effort),Brain],
+  ] as const;
+  const disabled=!interactive||busy||!preferences;
+  const nested=panel!==null&&panel in settings;
+  return <div className="chat-selectors" ref={root} aria-label={t('Selected models')} onKeyDown={event=>{
+    if(panel&&event.key==='Escape'){
+      event.stopPropagation();
+      setPanel(nested?'settings':null);
+    }
+  }}>
+    {inputs.map(([key,value,Icon])=><button type="button" className="chat-selector" key={key}
+      disabled={disabled||(key==='effort'&&!currentBrain&&!subscription)}
+      title={t(titles[key])+' · '+value} aria-expanded={panel===key} onClick={()=>open(key)}>
+      <Icon size={15}/>
+      <span className="min-w-0"><span className="block truncate text-[10px] text-white/60">{t(titles[key])}</span>
+        <span className="block truncate text-xs font-medium">{value}</span>
+      </span>
+      <ChevronDown size={13} className="ml-auto"/>
+    </button>)}
+    <button type="button" className="chat-icon" disabled={disabled} aria-label={t('Chat settings')}
+      title={t('Chat settings')} aria-expanded={panel==='settings'||nested} onClick={()=>open('settings')}>
+      <SlidersHorizontal size={17}/>
+    </button>
+    {interactive&&panel&&preferences&&<div className="chat-popover" data-panel={panel} role="region" aria-label={t(titles[panel])}>
+      <header className="mb-1 flex items-center gap-1 text-xs font-semibold">
+        {nested&&<button type="button" className="chat-icon" onClick={()=>open('settings')} aria-label={t('Назад')}><ChevronLeft size={15}/></button>}
+        <span className="mr-auto pl-2">{t(titles[panel])}</span>
+        <button type="button" className="chat-icon" onClick={()=>setPanel(null)} aria-label={t('Close')}><X size={14}/></button>
+      </header>
+      {error&&<p role="alert" className="break-words p-2 text-xs text-rose-200">{error}</p>}
+      {panel==='provider'&&<>
+        {searchField(t('Search'))}
+        {!search&&choice('auto',t('Auto'),!subscription&&automatic,()=>selectModel('brain','auto',null))}
+        {(['chatgpt','google'] as const).filter(id=>matches(subscriptionNames[id])).map(id=>
+          choice(id,subscriptionNames[id],id===subscription,()=>selectSubscription(id),t('Subscription access')))}
+        {visibleAccounts.map(item=>choice(item.id,item.label,!subscription&&!automatic&&item.id===account?.id,
+          ()=>chooseAccount(item),item.source==='local'?t('Local'):'API'))}
+        {!visibleAccounts.length&&!matches(...Object.values(subscriptionNames))&&empty}
+      </>}
+      {panel==='model'&&<>
+        {searchField(t('Search models'))}
+        {subscription?<>{!search&&choice('default',t('Default'),!modelId,()=>chooseSubscriptionModel(''))}
+          {visibleCliModels.map(item=>choice(item.id,item.name,item.id===modelId,()=>chooseSubscriptionModel(item.id),item.name!==item.id?item.id:undefined))}
+          {loadingModels?<p className="p-2 text-xs">{t('Loading…')}</p>:!visibleCliModels.length&&empty}
+        </>:account&&visibleModels.length?visibleModels.map(item=>choice(item.id,modelDisplayName(item),currentBrain?.id===item.id,
+          ()=>selectModel('brain',account.source,item.id),item.model_display_name!==item.model?item.model:undefined)):empty}
+      </>}
+      {panel==='effort'&&<>
+        <p className="mb-1 px-2 text-[11px] text-white/55">{modelName}</p>
+        {subscription&&loadingModels&&<p className="p-2 text-xs">{t('Loading…')}</p>}
+        {efforts.map(value=>choice(value,effortName(value),value===effort,()=>saveEffort(value)))}
+        {!subscription&&<form className="mt-1 flex gap-1" onSubmit={event=>{
+          event.preventDefault();
+          if(/^[A-Za-z]+$/.test(customEffort))void run(()=>saveEffort(customEffort));
+        }}>
+          <input className="chat-field flex-1" aria-label={t('Custom effort (English letters)')}
+            placeholder={t('Custom effort (English letters)')} pattern="[A-Za-z]+" value={customEffort}
+            onChange={event=>setCustomEffort(event.target.value)}/>
+          <button className="rounded-lg bg-white/10 px-2 text-xs disabled:opacity-50" disabled={busy||!/^[A-Za-z]+$/.test(customEffort)}>{t('Save')}</button>
+        </form>}
+      </>}
+      {panel==='settings'&&(Object.keys(settings) as Array<keyof typeof settings>).map(key=>
+        <button type="button" className="chat-choice" key={key} onClick={()=>open(key)}>
+          {t(titles[key])}<span className="ml-auto max-w-[50%] truncate text-white/65">{settings[key]}</span><ChevronRight size={12}/>
+        </button>)}
       {panel==='prompt'&&<>
-        <button type="button" className={choice} onClick={()=>setPanel(null)}>{tr(['Keep current instructions','Залишити поточну інструкцію','Оставить текущую инструкцию'])}</button>
-        {preferences.mode_prompts.map(prompt=><button key={prompt.modelId} disabled={busy} type="button" className={choice} onClick={()=>void run(()=>patch({prompt_id:`mode:${prompt.modelId}`,system_prompt:prompt.prompt}))}>{preferences.prompt_id===`mode:${prompt.modelId}`?'✓ ':''}{t(prompt.title)}</button>)}
-        {prompts.map(prompt=><button key={prompt.id} disabled={busy} type="button" className={choice} onClick={()=>void run(()=>patch({prompt_id:`user:${prompt.id}`,system_prompt:prompt.prompt}))}>{preferences.prompt_id===`user:${prompt.id}`?'✓ ':''}{prompt.name}</button>)}
+        <button type="button" className="chat-choice" onClick={()=>setPanel(null)}>{t('Keep current instructions')}</button>
+        {preferences.mode_prompts.map(item=>choice('mode:'+item.modelId,t(item.title),preferences.prompt_id==='mode:'+item.modelId,
+          ()=>patch({prompt_id:'mode:'+item.modelId,system_prompt:item.prompt})))}
+        {prompts.map(item=>choice('user:'+item.id,item.name,preferences.prompt_id==='user:'+item.id,
+          ()=>patch({prompt_id:'user:'+item.id,system_prompt:item.prompt})))}
       </>}
-      {panel==='language'&&<><button type="button" className={choice} onClick={()=>void run(()=>patch({response_language:'auto'}))}>{preferences.response_language==='auto'?'✓ ':''}{tr(['Auto — question language','Авто — мова запитання','Авто — язык вопроса'])}</button>{LANGUAGES.map(option=><button key={option.id} type="button" className={choice} onClick={()=>void run(()=>patch({response_language:option.id}))}>{preferences.response_language===option.id?'✓ ':''}{option.flag} {t(option.name)}</button>)}</>}
-      {panel==='length'&&([['auto',['Auto','Авто','Авто']],['short',['Short','Коротко','Кратко']],['medium',['Balanced','Збалансовано','Сбалансированно']],['detailed',['Detailed','Докладно','Подробно']]] as const).map(([value,label])=><button key={value} type="button" className={choice} onClick={()=>void run(()=>patch({response_length:value}))}>{preferences.response_length===value?'✓ ':''}{tr([...label])}</button>)}
-      {['brain','stt','tts','vision'].includes(panel)&&<>
-        <div className="mb-2 flex gap-1">{(['auto','cloud',...(panel!=='tts'||piperAvailable||candidates('tts','local').length?['local']:[]),...(panel==='stt'||panel==='tts'||panel==='vision'?['system']:[])] as ModelSource[]).map(value=><button key={value} type="button" disabled={busy} className={`${button} ${source===value?'bg-white/15':''}`} onClick={()=>sourceChoice(panel as ProviderKind,value)}>{tr(sourceLabels[value])}{panel==='vision'&&value==='system'?' · OCR/UI':''}</button>)}</div>
-        {(source==='cloud'||source==='local'||source==='system'&&panel==='stt')&&<><input className="mb-1 w-full rounded border border-white/20 bg-neutral-800 px-2 py-1 text-xs" placeholder={tr(['Search saved models…','Пошук збережених моделей…','Поиск сохранённых моделей…'])} aria-label={tr(['Search saved models','Пошук збережених моделей','Поиск сохранённых моделей'])} value={search} onChange={event=>setSearch(event.target.value)}/>
-          {panel==='tts'&&source==='local'&&piperAvailable&&<button type="button" disabled={busy} className={choice} onClick={()=>void run(()=>selectModel('tts','local',null))}>Piper · {tr(['Configured voice','Налаштований голос','Настроенный голос'])}</button>}
-          {candidates(panel as ProviderKind,source).filter(p=>[p.model,p.model_display_name,p.provider_name,p.display_name].join(' ').toLowerCase().includes(search.toLowerCase())).map(provider=><button key={provider.id} disabled={busy} type="button" className={choice} onClick={()=>void run(()=>selectModel(panel as ProviderKind,provider.preset==='system-stt'?'system':isLocalProvider(provider)?'local':'cloud',provider.id),panel!=='brain')}>{preferences.selections[panel as ProviderKind]?.provider_id===provider.id?'✓ ':''}{modelDisplayName(provider)}<span className="ml-2 text-white/45">{provider.provider_name||provider.display_name||provider.preset}</span></button>)}
-          {!candidates(panel as ProviderKind,source).length&&<p className="py-2 text-xs text-white/60">{tr(['No saved models available. Configure this source in Settings.','Немає доступних моделей. Налаштуйте джерело в Налаштуваннях.','Нет доступных моделей. Настройте источник в Настройках.'])}</p>}
-        </>}
-        {panel==='brain'&&currentBrain&&<div className="mt-2 border-t border-white/20 pt-2"><p className="mb-1 text-xs">{tr(['Reasoning effort','Рівень міркування','Уровень рассуждения'])} · {modelDisplayName(currentBrain)}</p><div className="flex flex-wrap gap-1">{efforts.map(effort=><button key={effort} type="button" className={`${button} ${(currentBrain.reasoning_effort??'off')===effort?'bg-blue-600':''}`} disabled={busy} onClick={()=>saveEffort(effort)}>{effort}</button>)}</div><form className="mt-1 flex gap-1" onSubmit={event=>{event.preventDefault();if(/^[A-Za-z]+$/.test(customEffort))saveEffort(customEffort);}}><input className="min-w-0 flex-1 rounded border border-white/20 bg-neutral-800 px-2 py-1 text-xs" aria-label={tr(['Custom effort (English letters)','Власний рівень (англійські літери)','Свой уровень (английские буквы)'])} placeholder={tr(['Custom effort (English letters)','Власний рівень (англійські літери)','Свой уровень (английские буквы)'])} pattern="[A-Za-z]+" value={customEffort} onChange={event=>setCustomEffort(event.target.value)}/><button className={button} disabled={busy||!/^[A-Za-z]+$/.test(customEffort)}>{t('Save')}</button></form></div>}
+      {panel==='language'&&<>
+        {choice('auto',t('Auto — question language'),preferences.response_language==='auto',()=>patch({response_language:'auto'}))}
+        {LANGUAGES.map(item=>choice(item.id,item.flag+' '+t(item.name),preferences.response_language===item.id,()=>patch({response_language:item.id})))}
       </>}
+      {panel==='length'&&Object.entries(lengths).map(([id,label])=>choice(id,t(label),preferences.response_length===id,()=>patch({response_length:id})))}
+      {(panel==='stt'||panel==='tts'||panel==='vision')&&auxiliaryModels(panel)}
     </div>}
-    {error&&!panel&&<p role="alert" className="text-xs text-red-300">{error}</p>}
+    {error&&!panel&&<p role="alert" className="col-span-full text-xs text-rose-200">{error}</p>}
   </div>;
 }

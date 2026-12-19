@@ -119,7 +119,7 @@ impl SpeakerInput {
     }
 
     // Starts the audio stream
-    pub fn stream(self) -> SpeakerStream {
+    pub fn stream(self) -> Result<SpeakerStream> {
         let sample_queue = Arc::new(Mutex::new(VecDeque::new()));
         let waker_state = Arc::new(Mutex::new(WakerState {
             waker: None,
@@ -133,31 +133,29 @@ impl SpeakerInput {
         let device_id = self.device_id;
 
         let capture_thread = thread::spawn(move || {
+            // The loopback thread needs its own COM apartment even with the mic off.
+            if let Err(e) = wasapi::initialize_mta().ok() {
+                let _ = init_tx.send(Err(anyhow::anyhow!("Initialize WASAPI: {e}")));
+                return;
+            }
             if let Err(e) =
                 SpeakerStream::capture_audio_loop(queue_clone, waker_clone, init_tx, device_id)
             {
                 error!("Pluely Audio capture loop failed: {}", e);
             }
+            wasapi::deinitialize();
         });
 
-        let actual_sample_rate = match init_rx.recv_timeout(Duration::from_secs(5)) {
-            Ok(Ok(rate)) => rate,
-            Ok(Err(e)) => {
-                error!("Pluely Audio initialization failed: {}", e);
-                44100
-            }
-            Err(_) => {
-                error!("Pluely Audio initialization timeout");
-                44100
-            }
-        };
+        let actual_sample_rate = init_rx
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|e| anyhow::anyhow!("Initialize playback capture: {e}"))??;
 
-        SpeakerStream {
+        Ok(SpeakerStream {
             sample_queue,
             waker_state,
             capture_thread: Some(capture_thread),
             actual_sample_rate,
-        }
+        })
     }
 }
 
@@ -220,12 +218,14 @@ impl SpeakerStream {
 
             audio_client.start_stream()?;
 
-            Ok((h_event, render_client, actual_rate))
+            Ok((audio_client, h_event, render_client, actual_rate))
         })();
 
         match init_result {
-            Ok((h_event, render_client, sample_rate)) => {
-                let _ = init_tx.send(Ok(sample_rate));
+            Ok((_audio_client, h_event, render_client, sample_rate)) => {
+                if init_tx.send(Ok(sample_rate)).is_err() {
+                    return Ok(()); // Caller timed out before initialization finished.
+                }
 
                 loop {
                     {
@@ -235,9 +235,10 @@ impl SpeakerStream {
                         }
                     }
 
-                    if h_event.wait_for_event(3000).is_err() {
-                        error!("Pluely timeout error, stopping capture");
-                        break;
+                    // WASAPI loopback can stay idle indefinitely when nothing plays.
+                    // Poll for shutdown while quiet, and keep listening for the next clip.
+                    if h_event.wait_for_event(100).is_err() {
+                        continue;
                     }
 
                     let mut temp_queue = VecDeque::new();

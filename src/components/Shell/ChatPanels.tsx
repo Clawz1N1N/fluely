@@ -1,5 +1,6 @@
-import type {ServiceSnapshot} from '@/lib/overlay/contracts';
-import {useEffect,useRef} from 'react';
+import {ArrowUpRight, Camera, CheckCheck, LoaderCircle, MessageCircle, Mic, MicOff, Monitor, MonitorOff, Volume2, VolumeX} from 'lucide-react';
+import type {ServiceSnapshot, ShellAction} from '@/lib/overlay/contracts';
+import {useEffect,useRef,useState} from 'react';
 import {Markdown} from '@/components/Markdown';
 import {t,useI18n} from '@/lib/i18n';
 import {conversationEntries,transcriptEntries,type ConversationEntry} from './chat-presentation';
@@ -9,51 +10,156 @@ export function ConversationText({entry,isStreaming=false}:{entry:ConversationEn
   const blocks=[{text:entry.main,bold:true},{text:entry.side,bold:false},{text:entry.speak,bold:true}].filter((block,index,array)=>block.text&&!array.slice(0,index).some(previous=>previous.text===block.text));
   return <div className="space-y-2">{blocks.map((block,index)=><div key={index} className={block.bold?'font-semibold':''}><Markdown isStreaming={isStreaming}>{block.text!}</Markdown></div>)}</div>;
 }
-export function ChatPanels({snapshot}:{snapshot:ServiceSnapshot}){
+export function ChatPanels({snapshot}:{snapshot:ServiceSnapshot}) {
   const {language}=useI18n();
   const conversation=conversationEntries(snapshot);
   const conversationRef=useRef<HTMLElement>(null);
-  const followingConversation=useRef(true);
-  useEffect(()=>{if(followingConversation.current&&conversationRef.current)conversationRef.current.scrollTop=conversationRef.current.scrollHeight;},[conversation.length,snapshot.main,snapshot.side,snapshot.speak]);
-  const time=(timestamp?:number)=>timestamp&&Number.isFinite(timestamp)?new Intl.DateTimeFormat(language,{hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(new Date(timestamp)):null;
-  return <div className="flex min-h-0 flex-1 p-2" data-chat-panels>
-    <section ref={conversationRef} onScroll={event=>{const node=event.currentTarget;followingConversation.current=node.scrollHeight-node.scrollTop-node.clientHeight<40;}} aria-label={t('Conversation')} className="min-w-0 flex-1 overflow-auto rounded border border-white/15 p-2">
-      <h2 className="sticky top-0 mb-2 text-[10px] uppercase text-white/60">{t('Conversation')}</h2>
-      {!conversation.length&&<p className="text-xs text-white/40">{t('Your questions and answers will appear here.')}</p>}
-      {conversation.map(entry=><article key={entry.id} className="mb-3 break-words border-b border-white/10 pb-2 text-sm"><p className="mb-1 text-[10px] text-white/50">{entry.role==='user'?t('You'):'Fluely'}{time(entry.timestamp)&&` · ${time(entry.timestamp)}`}</p><ConversationText entry={entry} isStreaming={snapshot.busy&&entry.id==='live-answer'}/></article>)}
+  const following=useRef(true);
+  useEffect(()=>{following.current=true;},[snapshot.session?.id,snapshot.sessionRevision]);
+  useEffect(()=>{
+    const pane=conversationRef.current;
+    if(following.current && pane)pane.scrollTop=pane.scrollHeight;
+  },[conversation.length,snapshot.main,snapshot.side,snapshot.speak,snapshot.session?.id,snapshot.sessionRevision]);
+  const time=new Intl.DateTimeFormat(language,{hour:'2-digit',minute:'2-digit'});
+  return <div className="flex min-h-20 flex-1" data-chat-panels>
+    <section ref={conversationRef} onScroll={event=>{
+      const node=event.currentTarget;
+      following.current=node.scrollHeight-node.scrollTop-node.clientHeight<40;
+    }} aria-label={t('Conversation')} className="min-w-0 flex-1 overflow-auto px-4 py-2">
+      {!conversation.length&&<div className="flex h-full flex-col items-center justify-center gap-2 text-center text-xs text-white/60">
+        <MessageCircle size={20} className="text-teal-200/80"/>{t('Your questions and answers will appear here.')}
+      </div>}
+      {conversation.map(entry=>{
+        const isUser=entry.role==='user';
+        return <article key={entry.id} className={isUser?'chat-question':'chat-answer'}>
+          <header className="mb-1 flex items-center gap-2 text-[11px]">
+            <strong className={isUser?'text-white/80':'text-teal-200'}>{isUser?t('You'):'Fluely'}</strong>
+            {entry.timestamp!==undefined&&Number.isFinite(entry.timestamp)&&<time className="text-white/50">{time.format(entry.timestamp)}</time>}
+          </header>
+          <ConversationText entry={entry} isStreaming={snapshot.busy&&entry.id==='live-answer'}/>
+        </article>;
+      })}
     </section>
   </div>;
 }
-function TranscriptStream({snapshot,channel,label}:{snapshot:ServiceSnapshot;channel:'mic'|'system';label:string}){
+
+interface CaptureControls {
+  snapshot: ServiceSnapshot;
+  act?: (action: ShellAction)=>Promise<unknown>;
+  interactive?: boolean;
+  canSend?: boolean;
+  canRecord?: boolean;
+  levels?: {microphone:number;system:number};
+  shortcuts?: Record<string,string>;
+}
+
+export function AudioMeters({microphone,system}:{microphone?:number;system?:number}) {
+  const levels=[[t('Microphone'),microphone],[t('System audio'),system]] as const;
+  return <span className="inline-flex gap-2" aria-label={t('Live input volume')}>
+    {levels.map(([label,level])=>{
+      if(level===undefined)return null;
+      const percent=Number.isFinite(level)?Math.round(Math.max(0,Math.min(1,level))*100):0;
+      return <span key={label} role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100}
+        aria-valuenow={percent} className="relative h-4 w-1 overflow-hidden rounded-full bg-white/20">
+        <span className="absolute bottom-0 w-full bg-teal-300 transition-[height] duration-100" style={{height:percent+'%'}}/>
+      </span>;
+    })}
+  </span>;
+}
+
+function TranscriptStream({snapshot,channel,act,canSend,canRecord,interactive,levels,shortcuts}:CaptureControls & {channel:'mic'|'system'}) {
   const {language}=useI18n();
+  const mic=channel==='mic';
+  const label=t(mic?'Microphone':'System audio');
   const entries=transcriptEntries(snapshot.session).filter(event=>event.channel===channel||event.channel==='['+channel+']');
   const pane=useRef<HTMLDivElement>(null);
   const follow=useRef(true);
-  useEffect(()=>{if(follow.current&&pane.current)pane.current.scrollTop=pane.current.scrollHeight;},[entries.length,entries[entries.length-1]?.id,snapshot.sessionRevision]);
+  useEffect(()=>{follow.current=true;},[snapshot.session?.id,snapshot.sessionRevision]);
+  useEffect(()=>{
+    if(follow.current&&pane.current)pane.current.scrollTop=pane.current.scrollHeight;
+  },[entries.length,entries[entries.length-1]?.id,snapshot.sessionRevision]);
   const formatTime=new Intl.DateTimeFormat(language,{hour:'2-digit',minute:'2-digit',second:'2-digit'});
-  return <section className="min-w-0 rounded border border-white/15" aria-label={label}>
-    <h2 className="border-b border-white/10 px-2 py-1 text-[10px] font-medium text-white/70">{label}</h2>
-    <div ref={pane} className="h-14 overflow-auto px-2 py-1 text-xs" onScroll={event=>{
-      const element=event.currentTarget; follow.current=element.scrollHeight-element.clientHeight-element.scrollTop<20;
+  const active=mic?snapshot.micActive:snapshot.systemActive;
+  const transcribing=mic?snapshot.micTranscribing:snapshot.systemTranscribing;
+  const Icon=mic?(active?Mic:MicOff):(active?Volume2:VolumeX);
+  const sendLabel=t(mic?'Send microphone transcript now':'Send system transcript now');
+  const state=t(!active?'Off':transcribing?'Text is being transcribed':'Text is being recorded');
+  const action=mic?'send_mic':'send_system';
+  return <section className="chat-channel" aria-label={label}>
+    <button type="button" className="chat-switch" role="switch" aria-checked={active} aria-label={label}
+      title={!active&&!canRecord?t('Speech Provider Required'):label}
+      disabled={!interactive||(!active&&!canRecord)} onClick={()=>void act?.(mic?'toggle_mic':'toggle_system')}>
+      <Icon size={15}/><span className="truncate">{label}</span>
+      {active&&<AudioMeters {...(mic?{microphone:levels?.microphone}:{system:levels?.system})}/>}
+    </button>
+    <div ref={pane} className="chat-transcript" onScroll={event=>{
+      const node=event.currentTarget;
+      follow.current=node.scrollHeight-node.clientHeight-node.scrollTop<20;
     }}>
-      {!entries.length&&<p className="text-white/40">{t('Recognized speech will appear here.')}</p>}
+      {!entries.length&&<p className="text-white/55">{t('Recognized speech will appear here.')}</p>}
       {entries.map(event=><p key={event.id} className="mb-1 whitespace-pre-wrap break-words">
         <span className="mr-1 text-[10px] text-white/55">{Number.isFinite(event.timestamp)?formatTime.format(event.timestamp):''}{event.speaker?' · '+event.speaker:''}</span>{event.text}
       </p>)}
     </div>
+    <button type="button" className="chat-send-context" title={[sendLabel,shortcuts?.[action]].filter(Boolean).join(' · ')}
+      aria-label={sendLabel+' · '+state} disabled={!interactive||!canSend||!active}
+      onClick={()=>void act?.(action)}>
+      {active&&(transcribing?<LoaderCircle size={12} className="animate-spin"/>:<span className="size-1.5 rounded-full bg-rose-400"/>)}
+      {state}{active&&<ArrowUpRight size={13}/>}
+    </button>
   </section>;
 }
 
-export function TranscriptStreams({snapshot}:{snapshot:ServiceSnapshot}){
-  return <div className="grid shrink-0 grid-cols-2 gap-2 px-2" aria-label={t('Transcript')}>
-    <TranscriptStream snapshot={snapshot} channel="mic" label={t('Microphone')}/>
-    <TranscriptStream snapshot={snapshot} channel="system" label={t('System audio')}/>
+export function TranscriptStreams(props:CaptureControls) {
+  const {snapshot,interactive,canSend,act,shortcuts}=props;
+  const supported=snapshot.screenSupported;
+  const active=supported&&snapshot.screenActive;
+  const Icon=active?Monitor:MonitorOff;
+  const disabled=!interactive||!supported;
+  const message=t('This model does not support images.');
+  return <div className="chat-channels" aria-label={t('Transcript')}>
+    <TranscriptStream {...props} channel="mic"/>
+    <TranscriptStream {...props} channel="system"/>
+    <section className="chat-channel" aria-label={t('Screen')}>
+      <button type="button" role="switch" aria-checked={active} className="chat-switch"
+        title={supported?t('Screen vision'):message} disabled={disabled} onClick={()=>void act?.('toggle_screen')}>
+        <Icon size={15}/>{t('Screen')}
+      </button>
+      <div className="chat-transcript text-white/70">
+        {!supported?message:active?t('Every {seconds} s',{seconds:snapshot.captureInterval}):t('Off')}
+      </div>
+      <button type="button" className="chat-send-context" disabled={disabled||!canSend}
+        title={supported?shortcuts?.send_screen:message} aria-label={t('Send screenshot now')} onClick={()=>void act?.('send_screen')}>
+        <Camera size={13}/>{t('Send now')}<ArrowUpRight size={13}/>
+      </button>
+    </section>
   </div>;
 }
 
-export function AudioMeters({microphone,system}:{microphone:number;system:number}){
-  const clamp=(level:number)=>Number.isFinite(level)?Math.max(0,Math.min(1,level)):0;
-  return <div className="flex shrink-0 items-center justify-center gap-5 px-3 pb-1" aria-label={t('Live input volume')}>
-    {[[t('Microphone'),microphone],[t('System audio'),system]].map(([label,level])=><div key={String(label)} className="flex items-center gap-1.5 text-[10px] text-white/60"><div role="meter" aria-label={String(label)} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(clamp(Number(level))*100)} className="relative h-7 w-2 overflow-hidden rounded bg-white/15"><div className="absolute bottom-0 w-full bg-emerald-400 transition-[height] duration-100" style={{height:`${clamp(Number(level))*100}%`}}/></div><span>{label}</span></div>)}
+type Dispatch=NonNullable<ServiceSnapshot['lastSent']>;
+export function SendActivity({lastSent}:{lastSent:Dispatch|null}) {
+  const {language}=useI18n();
+  const [history,setHistory]=useState<Dispatch[]>([]);
+  const [open,setOpen]=useState(false);
+  useEffect(()=>{
+    if(!lastSent){setHistory([]);setOpen(false);return;}
+    setHistory(previous=>previous[0]?.at===lastSent.at ? previous : [lastSent,...previous.slice(0,19)]);
+  },[lastSent?.at]);
+  if(!lastSent)return null;
+  const time=new Intl.DateTimeFormat(language,{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  const summary=(entry:Dispatch)=>[
+    t('Sent at {time}',{time:time.format(entry.at)}),
+    entry.mic&&t('Microphone')+' × '+entry.mic,
+    entry.system&&t('System audio')+' × '+entry.system,
+    entry.frames&&t('Screenshots')+' × '+entry.frames,
+  ].filter(Boolean).join(' · ');
+  return <div className="relative shrink-0 px-3 pb-1 text-[11px] text-teal-100">
+    <button type="button" className="flex max-w-full items-center gap-1.5" aria-expanded={open}
+      title={t('Send history')} onClick={()=>setOpen(!open)}>
+      <CheckCheck size={14}/><span aria-live="polite">{summary(lastSent)}</span>
+    </button>
+    {open&&<ol className="chat-popover left-3 right-3" aria-label={t('Send history')}>
+      {history.map(entry=><li className="px-2 py-1" key={entry.at}>{summary(entry)}</li>)}
+    </ol>}
   </div>;
 }

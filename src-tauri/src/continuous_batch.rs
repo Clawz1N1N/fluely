@@ -123,6 +123,19 @@ impl<F, T> BatchQueue<F, T> {
         // acknowledge/release exactly once after the transition cancels them.
         std::mem::take(&mut self.client_ids)
     }
+    pub fn discard_source(&mut self, screen:bool, keep:impl FnMut(&T)->bool) {
+        if screen {
+            self.frames.clear();
+            self.forced.retain(|kind|*kind!=DispatchKind::Screen);
+        } else {
+            self.transcript.retain(keep);
+            if self.transcript.is_empty(){self.forced.retain(|kind|*kind!=DispatchKind::Audio);}
+        }
+        if self.frames.is_empty() && self.transcript.is_empty() && self.questions.is_empty(){
+            self.first_pending=None;
+        }
+    }
+    pub fn has_transcript(&self)->bool { !self.transcript.is_empty() }
     fn mark_pending(&mut self, now: Instant) {
         self.first_pending.get_or_insert(now);
     }
@@ -269,6 +282,21 @@ impl<F, T> BatchQueue<F, T> {
 mod tests {
     use super::*;
     use std::collections::HashMap;
+    #[test]
+    fn muting_one_source_preserves_attachments_and_other_channel() {
+        let mut q=BatchQueue::<u8,&str>::default();
+        let now=Instant::now();
+        q.frames(vec![1],3,now);
+        q.transcript("system",now);
+        q.transcript("mic",now);
+        q.question_with_attachments("keep".into(),vec![2],now).unwrap();
+        q.discard_source(false,|s|*s!="mic");
+        q.discard_source(true,|_|true);
+        let sent=q.dispatch().unwrap();
+        assert_eq!(sent.frames,[2]);
+        assert_eq!(sent.transcript,["system"]);
+        assert_eq!(sent.questions,["keep"]);
+    }
     #[test]
     fn sleep_boundary_discards_stale_context_preserving_inflight_ack_and_counted_stt() {
         let now = Instant::now();

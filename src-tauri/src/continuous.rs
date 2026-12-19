@@ -139,6 +139,7 @@ pub fn get_capture_settings(app: AppHandle) -> Result<CaptureSettings, String> {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(format!("Read capture settings: {error}")),
         }
+        crate::audio_segment::set_interval(settings.interval);
         state.loaded.store(true, Ordering::SeqCst);
     }
     Ok(settings.clone())
@@ -153,7 +154,10 @@ pub fn update_capture_settings(app: AppHandle, settings: CaptureSettings) -> Res
         .map_err(|error| format!("Serialize capture settings: {error}"))?;
     crate::shell_store::replace_file(&settings_path(&app)?, &bytes)
         .map_err(|error| format!("Save capture settings: {error}"))?;
+    crate::audio_segment::set_interval(settings.interval);
     *current = settings;
+    drop(current);
+    let _=app.emit_to("main","capture-settings-changed",());
     state.loaded.store(true, Ordering::SeqCst);
     Ok(())
 }
@@ -422,7 +426,12 @@ pub fn send_audio_context(app: AppHandle) -> Result<(), String> {
 pub fn flush_continuous(app: AppHandle) -> Result<(), String> {
     let settings = get_capture_settings(app.clone())?;
     let state = app.state::<ContinuousState>();
-    let due = lock(&state.pending)?.max_wait_elapsed(Instant::now(), Duration::from_secs(settings.max_wait_secs));
+    // A segmented recording already waited one interval before STT. Never
+    // make the transcript wait for another screenshot or a second timer.
+    let due = {
+        let queue=lock(&state.pending)?;
+        queue.has_transcript() || queue.max_wait_elapsed(Instant::now(), Duration::from_secs(settings.max_wait_secs))
+    };
     try_send_batch_inner(&app, due || crate::sleep::is_sleeping(&app))
 }
 
@@ -493,10 +502,19 @@ pub fn start_continuous(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn discard_capture_channel(app:AppHandle,channel:String)->Result<(),String>{
+    if !matches!(channel.as_str(),"[mic]"|"[system]"|"screen"){return Err("Invalid capture channel".into());}
+    let state=app.state::<ContinuousState>();
+    lock(&state.pending)?.discard_source(channel=="screen",|item|item.channel!=channel);
+    Ok(())
+}
+
+#[tauri::command]
 pub fn stop_continuous(app: AppHandle) -> Result<(), String> {
     let state = app.state::<ContinuousState>();
     let _lifecycle = lock(&state.lifecycle)?;
     state.run.stop();
+    lock(&state.pending)?.discard_source(true,|_|true);
     // A worker may be waiting for OS capture consent. Never block Stop on it.
     if let Ok(mut previous)=state.previous.try_lock(){previous.clear();}
     Ok(())

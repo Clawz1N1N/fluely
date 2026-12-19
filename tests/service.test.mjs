@@ -296,3 +296,79 @@ test('stopping Listen transcribes the final owned native speech segment exactly 
     assert.equal(f.calls.filter(c=>c.name==='continuous_add_transcript'&&c.args.channel==='[mic]').length,1);
   }finally{await f.controller.stop();}
 });
+
+function recordingFixture(){
+  const f=fixture(),capture={microphone:true,system_audio:true,mode:'interval',interval:5};
+  const invoke=f.controller.ports.invoke;
+  const capabilities={screen:true,audio:true};
+  f.controller.ports.captureCapabilities=()=>capabilities;
+  f.controller.ports.invoke=async(name,args)=>{
+    if(name==='get_capture_settings')return {...capture};
+    return invoke(name,args);
+  };
+  let id=0;
+  const act=action=>f.controller.action({action,id:'capture-'+(++id),source:'answer'});
+  return {...f,act,capture,capabilities};
+}
+test('single-channel start never opens the other device, force drains just its buffer and keeps it active',async()=>{
+  const {controller:c,act,calls,capture}=recordingFixture();await c.start();
+  try{
+    await act('toggle_mic');
+    assert.equal(c.snapshot.micActive,true);assert.equal(c.snapshot.systemActive,false);
+    assert.equal(c.snapshot.captureInterval,5);
+    assert.deepEqual(calls.find(call=>call.name==='start_microphone').args,{deviceId:null,segmented:true});
+    assert.ok(!calls.some(call=>call.name==='start_system_audio_capture'));
+    await act('toggle_system');await act('send_system');
+    assert.deepEqual(calls.filter(call=>call.name==='flush_audio_segment').map(call=>call.args.channel),['[system]']);
+    assert.equal(c.snapshot.systemActive,true);
+    await act('toggle_mic');assert.equal(c.snapshot.micActive,false);assert.equal(c.snapshot.systemActive,true);
+    capture.interval=9;await c.refreshStatus();assert.equal(c.snapshot.captureInterval,9);
+    await act('send_transcript');assert.equal(calls.filter(call=>call.name==='flush_audio_segment').length,2);
+  }finally{await c.stop();}
+});
+test('muting a channel aborts late recognition, retains the other channel and releases both barriers',async()=>{
+  const {controller:c,act,calls}=recordingFixture();let release,started;
+  const ready=new Promise(resolve=>started=resolve);
+  c.ports.transcribe=async(blob,signal)=>{
+    const message=await blob.text();
+    if(message==='mic'){started(signal);await new Promise(resolve=>release=resolve);}
+    return message;
+  };
+  await c.start();
+  try{
+    await act('continuous');assert.equal(c.snapshot.screenActive,true);
+    const first=c.audio(new Blob(['mic']),'[mic]');const signal=await ready;
+    assert.equal(c.snapshot.micTranscribing,true);assert.equal(c.snapshot.systemTranscribing,false);
+    await c.audio(new Blob(['system']),'[system]');
+    await act('toggle_mic');assert.ok(signal.aborted);release();await first;
+    await c.audio(new Blob(['late']),'[mic]');
+    assert.equal(c.snapshot.systemActive,true);assert.equal(c.snapshot.screenActive,true);
+    assert.deepEqual(calls.filter(call=>call.name==='continuous_add_transcript').map(call=>call.args.text),['system']);
+    assert.deepEqual(calls.filter(call=>call.name==='continuous_set_audio_pending').map(call=>call.args.pending),[true,true,false,false]);
+    assert.ok(calls.some(call=>call.name==='discard_capture_channel'&&call.args.channel==='[mic]'));
+    await act('toggle_screen');assert.equal(c.snapshot.screenActive,false);assert.equal(c.snapshot.systemActive,true);
+  }finally{release?.();await c.stop();}
+});
+test('a change to text-only brain disables automatic and manual screenshots without disabling STT',async()=>{
+  const {controller:c,act,calls,capabilities}=recordingFixture();await c.start();
+  try{
+    await act('continuous');await act('allow_screen_capture');
+    capabilities.screen=false;await c.refreshStatus();
+    assert.equal(c.snapshot.screenActive,false);assert.equal(c.snapshot.allowScreenCapture,false);
+    assert.equal(c.snapshot.screenSupported,false);assert.equal(c.snapshot.micActive,true);
+    for(const action of ['screenshot','send_screen','toggle_screen','allow_screen_capture']){
+      await act(action);assert.equal(c.snapshot.error,t('This model does not support images.'));
+    }
+    assert.ok(!calls.some(call=>['capture_now','send_screen_context','capture_for_answer'].includes(call.name)));
+    await act('continuous');await act('continuous');assert.equal(c.snapshot.systemActive,true);
+    assert.equal(calls.filter(call=>call.name==='start_continuous').length,1);
+  }finally{await c.stop();}
+});
+test('dispatch activity distinguishes mic, playback, screen and attached files',async()=>{
+  const {controller:c}=recordingFixture();await c.start();
+  try{
+    await c.batch({request_id:55,frames:[{monitor:'1'},{monitor:'attachment'}],questions:[],transcript:[{channel:'[mic]',text:'one'},{channel:'[system]',text:'two'}]});
+    const {at,...counts}=c.snapshot.lastSent;assert.ok(at>0);
+    assert.deepEqual(counts,{requestId:'55',frames:1,mic:1,system:1});
+  }finally{await c.stop();}
+});

@@ -13,7 +13,7 @@ use std::{
     thread,
     time::Duration,
 };
-use tauri::{AppHandle, Emitter, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 #[derive(Default)]
 pub struct MicrophoneState {
@@ -99,6 +99,10 @@ pub fn stop_microphone(
     {
         return Err("Microphone is already in use by another Fluely window".into());
     }
+    // Invalidate any in-flight encode before waiting for the worker to exit.
+    window
+        .state::<crate::audio_segment::SegmentState>()
+        .stop_microphone();
     state.stop_worker(&mut worker);
     Ok(())
 }
@@ -114,6 +118,7 @@ fn capture(
     app: AppHandle,
     owner: String,
     device_id: Option<String>,
+    segmented: bool,
     active: Arc<AtomicBool>,
     error: Arc<Mutex<Option<String>>>,
     ready: mpsc::SyncSender<Result<(), String>>,
@@ -211,6 +216,11 @@ fn capture(
         stream
             .play()
             .map_err(|e| format!("Start microphone: {e}"))?;
+        let recording = segmented.then(|| {
+            app.state::<crate::audio_segment::SegmentState>()
+                .microphone(&owner, core::RATE as u32)
+        });
+        let mut resampled = Vec::new();
         let _ = ready.send(Ok(()));
         let _ = app.emit_to(owner.as_str(), "microphone-started", rate);
         let mut vad = core::Segmenter::new();
@@ -229,7 +239,9 @@ fn capture(
                         let fraction = (position - index as f64) as f32;
                         let sample =
                             pending[index] + (pending[index + 1] - pending[index]) * fraction;
-                        if let Some(segment) = vad.push(sample) {
+                        if segmented {
+                            resampled.push(sample);
+                        } else if let Some(segment) = vad.push(sample) {
                             emit_audio(&app, owner.as_str(), segment);
                         }
                         position += step;
@@ -237,15 +249,26 @@ fn capture(
                     let consumed = (position as usize).min(pending.len());
                     pending.drain(..consumed);
                     position -= consumed as f64;
+                    if let Some(recording) = &recording {
+                        recording.push(&app, &resampled);
+                        resampled.clear();
+                    }
                 }
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if let Some(recording) = &recording {
+                        recording.push(&app, &[]);
+                    }
+                }
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
         }
-        drop(stream);
-        if let Some(segment) = vad.finish() {
+        if segmented {
+            app.state::<crate::audio_segment::SegmentState>()
+                .stop_microphone();
+        } else if let Some(segment) = vad.finish() {
             emit_audio(&app, owner.as_str(), segment);
         }
+        drop(stream);
         Ok(())
     })();
     if let Err(message) = result {
@@ -264,6 +287,7 @@ pub fn start_microphone(
     window: WebviewWindow,
     state: State<'_, MicrophoneState>,
     device_id: Option<String>,
+    segmented: Option<bool>,
 ) -> Result<(), String> {
     let mut worker = state
         .worker
@@ -298,7 +322,15 @@ pub fn start_microphone(
     let active = state.active.clone();
     let error = state.error.clone();
     *worker = Some(thread::spawn(move || {
-        capture(app, owner, device_id, active, error, ready_send)
+        capture(
+            app,
+            owner,
+            device_id,
+            segmented.unwrap_or(false),
+            active,
+            error,
+            ready_send,
+        )
     }));
     match ready_receive.recv_timeout(Duration::from_secs(5)) {
         Ok(Ok(())) => Ok(()),

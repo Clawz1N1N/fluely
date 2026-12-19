@@ -5,6 +5,39 @@ export const catalog: Record<string, Translations> = Object.create(null);
 
 // English and Ukrainian sources are aliases so older UI components share one catalog.
 const rows = String.raw`
+Speech recognition is falling behind. Increase the send interval.|Розпізнавання мовлення не встигає за записом. Збільште інтервал надсилання.|Распознавание речи не успевает за записью. Увеличьте интервал отправки.
+Choose a speech recognition model first.|Спочатку виберіть модель розпізнавання мовлення.|Сначала выберите модель распознавания речи.
+Default is 5 seconds. The interval applies to active screen and audio sources. Audio is split at 30 seconds. Silence and unchanged screens are skipped. Tap a recording in chat to send it early.|Типово кожні 5 секунд. Інтервал діє для активних джерел звуку та екрана. Запис ділиться на фрагменти до 30 секунд. Тиша й незмінний екран пропускаються. Натисніть на запис у чаті, щоб надіслати його раніше.|По умолчанию каждые 5 секунд. Интервал действует для активных источников звука и экрана. Запись делится на фрагменты до 30 секунд. Тишина и неизменившийся экран пропускаются. Нажмите на запись в чате для досрочной отправки.
+Automatic send interval, seconds|Інтервал автоматичного надсилання, с|Интервал автоматической отправки, с
+Custom model ID|Власний ID моделі|Свой ID модели
+No results|Нічого не знайдено|Ничего не найдено
+Sending…|Надсилання…|Отправка…
+Send history|Історія надсилань|История отправок
+Screenshots|Знімки екрана|Снимки экрана
+Sent at {time}|Надіслано о {time}|Отправлено в {time}
+This model does not support images.|Ця модель не підтримує зображення.|Эта модель не поддерживает изображения.
+Every {seconds} s|Кожні {seconds} с|Каждые {seconds} с
+Send now|Надіслати зараз|Отправить сейчас
+Send system transcript now|Надіслати текст системного звуку зараз|Отправить текст системного звука сейчас
+Send microphone transcript now|Надіслати текст з мікрофона зараз|Отправить текст с микрофона сейчас
+Text is being transcribed|Текст розшифровується|Текст расшифровывается
+Text is being recorded|Текст записується|Текст записывается
+Screen|Екран|Экран
+Off|Вимкнено|Выключено
+No saved models available. Configure this source in Settings.|Немає доступних моделей. Налаштуйте джерело в налаштуваннях.|Нет доступных моделей. Настройте источник в настройках.
+Auto — question language|Авто — мова запитання|Авто — язык вопроса
+Keep current instructions|Залишити поточну інструкцію|Оставить текущую инструкцию
+Balanced|Збалансовано|Сбалансированно
+Detailed|Докладно|Подробно
+Length|Довжина|Длина
+Prompt|Шаблон|Шаблон
+Cloud|Хмара|Облако
+Local|Локально|Локально
+No offline Windows speech language is installed.|Не встановлено жодної мови офлайн-розпізнавання Windows.|Не установлен ни один язык офлайн-распознавания Windows.
+Custom effort (English letters)|Власний рівень (англійські літери)|Свой уровень (английские буквы)
+Reasoning effort|Рівень міркування|Уровень рассуждения
+Chat settings|Налаштування чату|Настройки чата
+Provider & API account|Провайдер і ключ API|Провайдер и ключ API
 Group settings|Налаштування групи|Настройки группы
 Use this shortcut to move, resize or type in the chat. Press Escape to finish.|Ця комбінація дозволяє перемістити чат, змінити його розмір або ввести текст. Щоб завершити, натисніть Escape.|Эта комбинация позволяет переместить чат, изменить его размер или ввести текст. Для завершения нажмите Escape.
 Choose a theme or follow your system settings.|Виберіть тему або використовуйте системну.|Выберите тему или используйте системную.

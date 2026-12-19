@@ -10,6 +10,7 @@ pub struct ChatPreferencesState(pub Mutex<Option<Value>>);
 fn defaults() -> Value {
     json!({"revision":0,"initialized":false,"system_prompt":"","structured_prompt":"",
         "prompt_id":null,"response_language":"auto","response_length":"auto",
+        "codex_images":true,"codex_model":"","codex_effort":"","agy_model":"","agy_effort":"",
         "mode_prompts":[],"selections":{},"use_chatgpt_subscription":false,"use_google_subscription":false})
 }
 fn load(app: &AppHandle, state: &mut Option<Value>) -> Result<(), String> {
@@ -37,9 +38,13 @@ fn merge(current: &mut Value, patch: Value) -> Result<(), String> {
             }
         } else { current[key]=value.clone(); }
     }
-    if !current["use_chatgpt_subscription"].is_boolean() || !current["use_google_subscription"].is_boolean()
+    if !current["codex_images"].is_boolean() || !current["use_chatgpt_subscription"].is_boolean() || !current["use_google_subscription"].is_boolean()
         || (current["use_chatgpt_subscription"] == true && current["use_google_subscription"] == true) {
         return Err("Invalid subscription setting".into());
+    }
+    for key in ["codex_model","codex_effort","agy_model","agy_effort"] {
+        let id=current[key].as_str().ok_or("Invalid subscription option")?;
+        if id.len()>160 || id.starts_with('-') || id.chars().any(char::is_control) {return Err(format!("Invalid {key}"));}
     }
     for key in ["system_prompt","structured_prompt","response_language","response_length"] {
         if !current[key].is_string() || current[key].as_str().unwrap().len()>131072 { return Err(format!("Invalid {key}")); }
@@ -91,6 +96,13 @@ mod tests {
     #[test] fn invalid_sources_and_response_lengths_are_rejected(){
         assert!(merge(&mut defaults(),json!({"selections":{"brain":{"source":"system","provider_id":null}}})).is_err());
         assert!(merge(&mut defaults(),json!({"response_length":"huge"})).is_err());
+    }
+    #[test] fn separate_subscription_defaults_and_validation(){
+        let mut prefs=defaults();
+        merge(&mut prefs,json!({"agy_model":"gemini-4-hydrogen","codex_effort":"low"})).unwrap();
+        assert_eq!(prefs["codex_model"],"");
+        assert_eq!(prefs["agy_effort"],"");
+        assert!(merge(&mut prefs,json!({"codex_model":"--flag"})).is_err());
     }
     #[test] fn offline_system_stt_is_a_valid_source(){
         let mut value=defaults();merge(&mut value,json!({"selections":{"stt":{"source":"system","provider_id":"installed-en"}}})).unwrap();

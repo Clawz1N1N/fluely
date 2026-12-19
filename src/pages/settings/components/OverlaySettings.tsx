@@ -120,10 +120,10 @@ export function CaptureSettings() {
                   <option value="id">{t("By identifier")}</option>
                 </select>
               </Field>
-              <div hidden={settings.mode !== "interval"}>
-                <Field label={t("Interval, seconds")}>
+              <div>
+                <Field label={t("Automatic send interval, seconds")}>
                   <input className={fieldStyle} type="number" name="interval" min={2} max={3600} required
-                    disabled={settings.mode !== "interval"} defaultValue={settings.interval}
+                    defaultValue={settings.interval}
                     onChange={() => setFeedback("Unsaved changes")} />
                 </Field>
               </div>
@@ -132,6 +132,7 @@ export function CaptureSettings() {
                   onChange={event => change({ monitor: event.target.value })} />
               </Field>}
             </div>
+            <p className="text-sm text-muted-foreground">{t("Default is 5 seconds. The interval applies to active screen and audio sources. Audio is split at 30 seconds. Silence and unchanged screens are skipped. Tap a recording in chat to send it early.")}</p>
             <div className="grid gap-3 @lg:grid-cols-2">
               <Toggle label={t("Microphone")} checked={settings.microphone} onChange={microphone => change({ microphone })} />
               <Toggle label={t("System sound")} checked={settings.system_audio} onChange={system_audio => change({ system_audio })} />

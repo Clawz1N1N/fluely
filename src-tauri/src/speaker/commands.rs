@@ -47,8 +47,10 @@ impl Default for VadConfig {
 #[tauri::command]
 pub async fn start_system_audio_capture(
     app: AppHandle,
+    window: tauri::WebviewWindow,
     vad_config: Option<VadConfig>,
     device_id: Option<String>,
+    segmented: Option<bool>,
 ) -> Result<(), String> {
     let state = app.state::<crate::AudioState>();
 
@@ -79,7 +81,9 @@ pub async fn start_system_audio_capture(
         format!("Failed to access system audio: {}", e)
     })?;
 
-    let stream = input.stream();
+    let stream = input
+        .stream()
+        .map_err(|e| format!("Failed to start system audio: {e}"))?;
     let sr = stream.sample_rate();
 
     // Validate sample rate
@@ -98,6 +102,11 @@ pub async fn start_system_audio_capture(
         .map_err(|e| format!("Failed to read VAD config: {}", e))?
         .clone();
 
+    let recording = segmented.unwrap_or(false).then(|| {
+        app.state::<crate::audio_segment::SegmentState>()
+            .playback(window.label(), sr, &vad_config)
+    });
+
     // Mark as capturing BEFORE spawning task
     *state
         .is_capturing
@@ -109,7 +118,22 @@ pub async fn start_system_audio_capture(
 
     let state_clone = app.state::<crate::AudioState>();
     let task = tokio::spawn(async move {
-        if vad_config.enabled {
+        if let Some(recording) = recording {
+            // Drain all available samples, including a partial block when playback pauses.
+            let mut chunks = stream.ready_chunks(sr as usize / 50);
+            let mut meter = crate::audio_levels::Meter::new();
+            loop {
+                match tokio::time::timeout(Duration::from_millis(50), chunks.next()).await {
+                    Ok(Some(samples)) => {
+                        meter.update(&app_clone, "[system]", &samples);
+                        let gated = apply_noise_gate(&samples, vad_config.noise_gate_threshold);
+                        recording.push(&app_clone, &gated);
+                    }
+                    Ok(None) => break,
+                    Err(_) => recording.push(&app_clone, &[]),
+                }
+            }
+        } else if vad_config.enabled {
             run_vad_capture(app_clone.clone(), stream, sr, vad_config).await;
         } else {
             run_continuous_capture(app_clone.clone(), stream, sr, vad_config).await;
@@ -379,7 +403,7 @@ fn apply_noise_gate(samples: &[f32], threshold: f32) -> Vec<f32> {
 }
 
 // Calculate RMS and peak (optimized)
-fn calculate_audio_metrics(chunk: &[f32]) -> (f32, f32) {
+pub(crate) fn calculate_audio_metrics(chunk: &[f32]) -> (f32, f32) {
     let mut sumsq = 0.0f32;
     let mut peak = 0.0f32;
 
@@ -393,7 +417,7 @@ fn calculate_audio_metrics(chunk: &[f32]) -> (f32, f32) {
     (rms, peak)
 }
 
-fn normalize_audio_level(samples: &[f32], target_rms: f32) -> Vec<f32> {
+pub(crate) fn normalize_audio_level(samples: &[f32], target_rms: f32) -> Vec<f32> {
     if samples.is_empty() {
         return Vec::new();
     }
@@ -421,7 +445,7 @@ fn normalize_audio_level(samples: &[f32], target_rms: f32) -> Vec<f32> {
 }
 
 // Convert samples to WAV base64 (with proper error handling)
-fn samples_to_wav_b64(sample_rate: u32, mono_f32: &[f32]) -> Result<String, String> {
+pub(crate) fn samples_to_wav_b64(sample_rate: u32, mono_f32: &[f32]) -> Result<String, String> {
     // Validate sample rate
     if !(8000..=96000).contains(&sample_rate) {
         error!("Invalid sample rate: {}", sample_rate);
@@ -463,6 +487,7 @@ fn samples_to_wav_b64(sample_rate: u32, mono_f32: &[f32]) -> Result<String, Stri
 #[tauri::command]
 pub async fn stop_system_audio_capture(app: AppHandle) -> Result<(), String> {
     let state = app.state::<crate::AudioState>();
+    app.state::<crate::audio_segment::SegmentState>().stop_playback();
 
     // Abort task in separate scope (Send trait fix)
     {
@@ -605,7 +630,9 @@ pub fn get_audio_sample_rate(_app: AppHandle) -> Result<u32, String> {
         format!("Failed to access system audio: {}", e)
     })?;
 
-    let stream = input.stream();
+    let stream = input
+        .stream()
+        .map_err(|e| format!("Failed to start system audio: {e}"))?;
     let sr = stream.sample_rate();
 
     Ok(sr)

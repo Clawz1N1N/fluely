@@ -200,7 +200,42 @@ fn request_files(app: &AppHandle, images: Vec<String>) -> Result<RequestFiles, S
     Ok(request)
 }
 
-fn codex_reply(bytes: &[u8]) -> Result<String, String> {
+fn valid_id(id: &str) -> bool {
+    id.len() <= 128
+        && id.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+}
+
+fn option_id(value: Option<&str>) -> Result<Option<&str>, String> {
+    match value.map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(id) if valid_id(id) => Ok(Some(id)),
+        _ => Err("Invalid subscription model or reasoning effort.".into()),
+    }
+}
+
+fn codex_failure(stderr: &[u8], status: std::process::ExitStatus) -> String {
+    // The CLI may print user data, credentials or environment details on stderr.
+    // Only expose the error category and process status.
+    let detail = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+    let cause = if detail.contains("unknown configuration field")
+        || detail.contains("unexpected argument")
+        || detail.contains("unknown feature flag")
+    {
+        "rejected a command option. Check for updates to Fluely and Codex"
+    } else if detail.contains("model") || detail.contains("reasoning") {
+        "could not start with these settings. Try the default model and reasoning effort"
+    } else if detail.contains("login") || detail.contains("authenticat") {
+        "could not authenticate. Check ChatGPT sign-in in AI settings"
+    } else {
+        "exited without completing the request. Check the CLI installation and connection"
+    };
+    format!("Codex {cause} ({status}).")
+}
+
+fn codex_reply(bytes: &[u8], failure: Option<String>) -> Result<String, String> {
     let mut answer = None;
     let mut completed = false;
     let mut reason = None;
@@ -222,12 +257,21 @@ fn codex_reply(bytes: &[u8]) -> Result<String, String> {
             _ => {}
         }
     }
+    if let Some(failure) = failure {
+        return Err(reason.unwrap_or(failure));
+    }
     if completed {
         if let Some(answer) = answer.filter(|text| !text.trim().is_empty()) {
             return Ok(answer);
         }
     }
-    Err(reason.unwrap_or_else(|| "Codex did not return a completed answer. Check the ChatGPT login and subscription limits.".into()))
+    Err(reason.unwrap_or_else(|| {
+        if completed {
+            "Codex completed the turn without an answer.".into()
+        } else {
+            "Codex stopped before completing the turn.".into()
+        }
+    }))
 }
 
 #[tauri::command]
@@ -236,6 +280,8 @@ pub async fn ask_chatgpt_subscription(
     window: WebviewWindow,
     prompt: String,
     images: Vec<String>,
+    model: Option<String>,
+    reasoning_effort: Option<String>,
 ) -> Result<String, String> {
     if window.label() != "main" {
         return Err("Only the Fluely service can submit a subscription request.".into());
@@ -253,7 +299,24 @@ pub async fn ask_chatgpt_subscription(
         return Err("Sign in with ChatGPT in AI settings first.".into());
     }
     let files = request_files(&app, images)?;
-    let mut cli = command(&binary);
+    let cli = codex_command(
+        &binary,
+        &files,
+        model.as_deref(),
+        reasoning_effort.as_deref(),
+    )?;
+    run_prompt(cli, prompt).await
+}
+
+fn codex_command(
+    binary: &Path,
+    files: &RequestFiles,
+    model: Option<&str>,
+    effort: Option<&str>,
+) -> Result<Command, String> {
+    let mut cli = command(binary);
+    // Newer CLIs reject force_login_method. We already check the ChatGPT login
+    // before exec, strip API credentials and ignore the user's provider config.
     cli.args([
         "--ask-for-approval",
         "never",
@@ -274,23 +337,35 @@ pub async fn ask_chatgpt_subscription(
         "--disable",
         "code_mode",
         "-c",
-        "force_login_method=\"chatgpt\"",
-        "-c",
         "web_search=\"disabled\"",
     ])
     .arg("--cd")
     .arg(&files.path)
     .current_dir(&files.path);
+    if let Some(id) = option_id(model)? {
+        cli.args(["--model", id]);
+    }
+    if let Some(level) = option_id(effort)? {
+        cli.arg("-c")
+            .arg(format!("model_reasoning_effort=\"{level}\""));
+    }
     for image in &files.files {
         cli.arg("--image").arg(image);
     }
     cli.arg("-");
-    codex_reply(&run_prompt(cli, prompt).await?)
+    Ok(cli)
 }
 
 fn google_binary() -> Result<PathBuf, String> {
     let name = if cfg!(windows) { "agy.exe" } else { "agy" };
     path_binary(name).or_else(|| {
+        #[cfg(windows)]
+        if let Some(root) = std::env::var_os("LOCALAPPDATA") {
+            let path = PathBuf::from(root).join("agy").join("bin").join(name);
+            if path.is_file() {
+                return Some(path);
+            }
+        }
         let root = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
         let path = PathBuf::from(root).join(".local").join("bin").join(name);
         path.is_file().then_some(path)
@@ -298,8 +373,9 @@ fn google_binary() -> Result<PathBuf, String> {
 }
 
 async fn google_quota(binary: &Path) -> Result<bool, String> {
+    // A cold start of agy usage can take over 15 seconds on Windows.
     let output = tokio::time::timeout(
-        Duration::from_secs(15),
+        Duration::from_secs(45),
         command(binary)
             .args(["usage", "--json"])
             .stdin(Stdio::null())
@@ -327,12 +403,114 @@ pub async fn google_subscription_status() -> Result<bool, String> {
     google_quota(&google_binary()?).await
 }
 
+#[derive(serde::Serialize)]
+pub struct SubscriptionModel {
+    id: String,
+    name: String,
+    efforts: Vec<String>,
+    supports_images: bool,
+}
+
+fn values(value: &Value) -> impl Iterator<Item = &Value> {
+    value.as_array().into_iter().flatten()
+}
+
+fn model_entry(id: &Value, name: &Value, efforts: Vec<String>) -> Option<SubscriptionModel> {
+    let id = id.as_str().filter(|id| valid_id(id))?;
+    Some(SubscriptionModel {
+        id: id.into(),
+        name: name.as_str().unwrap_or(id).into(),
+        efforts,
+        supports_images: true,
+    })
+}
+
+fn codex_models(catalog: &Value) -> Vec<SubscriptionModel> {
+    values(&catalog["models"])
+        .filter(|entry| entry["visibility"] == "list")
+        .filter_map(|entry| {
+            let efforts = values(&entry["supported_reasoning_levels"])
+                .filter_map(|option| option["effort"].as_str())
+                .filter(|id| valid_id(id))
+                .map(str::to_owned)
+                .collect();
+            let mut model = model_entry(&entry["slug"], &entry["display_name"], efforts)?;
+            if let Some(inputs) = entry["input_modalities"].as_array() {
+                model.supports_images = inputs.iter().any(|input| input == "image");
+            }
+            Some(model)
+        })
+        .collect()
+}
+
+fn google_models(session: &Value) -> Vec<SubscriptionModel> {
+    let options = |id: &str| {
+        values(&session["configOptions"])
+            .find(|entry| entry["id"] == id)
+            .into_iter()
+            .flat_map(|entry| values(&entry["options"]))
+    };
+    let efforts: Vec<_> = options("thought_level")
+        .filter_map(|option| option["value"].as_str())
+        .filter(|id| valid_id(id))
+        .map(str::to_owned)
+        .collect();
+    options("model")
+        .filter_map(|entry| model_entry(&entry["value"], &entry["name"], efforts.clone()))
+        .collect()
+}
+
+#[tauri::command]
+pub async fn subscription_models(
+    app: AppHandle,
+    provider: String,
+) -> Result<Vec<SubscriptionModel>, String> {
+    let files = request_files(&app, Vec::new())?;
+    let read = async {
+        let models = match provider.as_str() {
+            "chatgpt" => {
+                let output = command(&codex_binary()?)
+                    .current_dir(&files.path)
+                    .args(["debug", "models"])
+                    .stdin(Stdio::null())
+                    .stderr(Stdio::null())
+                    .output()
+                    .await
+                    .map_err(|error| format!("List Codex models: {error}"))?;
+                if !output.status.success() {
+                    return Err(
+                        "This Codex CLI could not list models. Try the default model.".into(),
+                    );
+                }
+                codex_models(
+                    &serde_json::from_slice(&output.stdout)
+                        .map_err(|_| "Codex returned an invalid model catalog.")?,
+                )
+            }
+            "google" => {
+                let session = google_session(&google_binary()?, &files.path, false).await?;
+                google_models(&session.info)
+            }
+            _ => return Err("Unknown subscription provider.".into()),
+        };
+        if models.is_empty() {
+            return Err("The CLI did not advertise any models. Try the default model.".into());
+        }
+        Ok(models)
+    };
+    tokio::time::timeout(Duration::from_secs(30), read)
+        .await
+        .map_err(|_| "Listing subscription models timed out.".to_owned())?
+}
+
 #[tauri::command]
 pub async fn ask_google_subscription(
     app: AppHandle,
     window: WebviewWindow,
     prompt: String,
     images: Vec<String>,
+    model: Option<String>,
+    reasoning_effort: Option<String>,
 ) -> Result<String, String> {
     if window.label() != "main" {
         return Err("Only the Fluely service can submit a subscription request.".into());
@@ -359,8 +537,30 @@ pub async fn ask_google_subscription(
         }
         parts.push(serde_json::json!({"type":"image","data":image,"mimeType":"image/jpeg"}));
     }
-    let mut cli = command(&binary);
-    cli.current_dir(&files.path)
+    tokio::time::timeout(
+        Duration::from_secs(120),
+        google_prompt(
+            &binary,
+            &files.path,
+            parts,
+            option_id(model.as_deref())?,
+            option_id(reasoning_effort.as_deref())?,
+        ),
+    )
+    .await
+    .map_err(|_| "The subscription request timed out.".to_owned())?
+}
+
+struct GoogleSession {
+    _child: tokio::process::Child,
+    stdin: tokio::process::ChildStdin,
+    stdout: BufReader<tokio::process::ChildStdout>,
+    info: Value,
+}
+
+async fn google_session(binary: &Path, path: &Path, images: bool) -> Result<GoogleSession, String> {
+    let mut cli = command(binary);
+    cli.current_dir(path)
         .args(["acp", "--sandbox", "--disable-telemetry"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -377,64 +577,97 @@ pub async fn ask_google_subscription(
         .take()
         .ok_or("Antigravity output is unavailable.")?;
     let mut stdout = BufReader::new(stdout);
-    let cwd = files
-        .path
+    let cwd = path
         .to_str()
         .ok_or("Invalid Antigravity working directory.")?;
-    let exchange = async {
-        let mut answer = String::new();
-        acp_request(&mut stdin,1,"initialize",serde_json::json!({
+    let mut answer = String::new();
+    acp_request(&mut stdin,1,"initialize",serde_json::json!({
             "protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"fluely","version":env!("CARGO_PKG_VERSION")}
         })).await?;
-        let initialized = acp_response(&mut stdin, &mut stdout, 1, None, &mut answer).await?;
-        if initialized["protocolVersion"] != 1 {
-            return Err("Antigravity returned an unsupported ACP version.".into());
-        }
-        if parts.len() > 1
-            && initialized["agentCapabilities"]["promptCapabilities"]["image"] != true
-        {
-            return Err("Antigravity did not advertise image support for this session.".into());
-        }
+    let initialized = acp_response(&mut stdin, &mut stdout, 1, None, &mut answer).await?;
+    if initialized["protocolVersion"] != 1 {
+        return Err("Antigravity returned an unsupported ACP version.".into());
+    }
+    if images && initialized["agentCapabilities"]["promptCapabilities"]["image"] != true {
+        return Err("Antigravity did not advertise image support for this session.".into());
+    }
+    acp_request(
+        &mut stdin,
+        2,
+        "session/new",
+        serde_json::json!({"cwd":cwd,"mcpServers":[]}),
+    )
+    .await?;
+    let info = acp_response(&mut stdin, &mut stdout, 2, None, &mut answer).await?;
+    Ok(GoogleSession {
+        _child: child,
+        stdin,
+        stdout,
+        info,
+    })
+}
+
+async fn google_prompt(
+    binary: &Path,
+    path: &Path,
+    parts: Vec<Value>,
+    model: Option<&str>,
+    effort: Option<&str>,
+) -> Result<String, String> {
+    let GoogleSession {
+        _child,
+        mut stdin,
+        mut stdout,
+        info: session,
+    } = google_session(binary, path, parts.len() > 1).await?;
+    let mut answer = String::new();
+    let id = session["sessionId"]
+        .as_str()
+        .ok_or("Antigravity did not create a session.")?;
+    if session["modes"]["availableModes"]
+        .as_array()
+        .is_some_and(|modes| modes.iter().any(|mode| mode["id"] == "plan"))
+    {
         acp_request(
             &mut stdin,
-            2,
-            "session/new",
-            serde_json::json!({"cwd":cwd,"mcpServers":[]}),
+            3,
+            "session/set_mode",
+            serde_json::json!({"sessionId":id,"modeId":"plan"}),
         )
         .await?;
-        let session = acp_response(&mut stdin, &mut stdout, 2, None, &mut answer).await?;
-        let id = session["sessionId"]
-            .as_str()
-            .ok_or("Antigravity did not create a session.")?;
-        if session["modes"]["availableModes"]
-            .as_array()
-            .is_some_and(|modes| modes.iter().any(|mode| mode["id"] == "plan"))
-        {
-            acp_request(
-                &mut stdin,
-                3,
-                "session/set_mode",
-                serde_json::json!({"sessionId":id,"modeId":"plan"}),
-            )
-            .await?;
-            acp_response(&mut stdin, &mut stdout, 3, Some(id), &mut answer).await?;
-        }
+        acp_response(&mut stdin, &mut stdout, 3, Some(id), &mut answer).await?;
+    }
+    for (request_id, key, option) in [(5, "model", model), (6, "thought_level", effort)] {
+        let Some(value) = option else { continue };
         acp_request(
             &mut stdin,
-            4,
-            "session/prompt",
-            serde_json::json!({"sessionId":id,"prompt":parts}),
+            request_id,
+            "session/set_config_option",
+            serde_json::json!({"sessionId":id, "configId":key, "value":value}),
         )
         .await?;
-        let completed = acp_response(&mut stdin, &mut stdout, 4, Some(id), &mut answer).await?;
-        if completed["stopReason"] != "end_turn" || answer.trim().is_empty() {
-            return Err("Antigravity did not return a completed answer. Check the Google account and its remaining quota.".into());
+        let updated =
+            acp_response(&mut stdin, &mut stdout, request_id, Some(id), &mut answer).await?;
+        if !values(&updated["configOptions"])
+            .any(|opt| opt["id"] == key && opt["currentValue"] == value)
+        {
+            return Err(format!(
+                "Antigravity could not select {key} '{value}'. Try the default."
+            ));
         }
-        Ok(answer)
-    };
-    tokio::time::timeout(Duration::from_secs(120), exchange)
-        .await
-        .map_err(|_| "The subscription request timed out.".to_owned())?
+    }
+    acp_request(
+        &mut stdin,
+        4,
+        "session/prompt",
+        serde_json::json!({"sessionId":id,"prompt":parts}),
+    )
+    .await?;
+    let completed = acp_response(&mut stdin, &mut stdout, 4, Some(id), &mut answer).await?;
+    if completed["stopReason"] != "end_turn" || answer.trim().is_empty() {
+        return Err("Antigravity did not return a completed answer. Check the Google account and its remaining quota.".into());
+    }
+    Ok(answer)
 }
 
 async fn acp_write(writer: &mut (impl AsyncWrite + Unpin), message: Value) -> Result<(), String> {
@@ -529,32 +762,62 @@ async fn acp_response<R: tokio::io::AsyncBufRead + Unpin>(
     Err("Antigravity emitted too many messages.".into())
 }
 
-async fn run_prompt(mut cli: Command, prompt: String) -> Result<Vec<u8>, String> {
+async fn run_prompt(mut cli: Command, prompt: String) -> Result<String, String> {
     let mut child = cli
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| format!("Start subscription CLI: {error}"))?;
     let mut stdin = child.stdin.take().ok_or("Codex input is unavailable.")?;
     let stdout = child.stdout.take().ok_or("Codex output is unavailable.")?;
-    let mut result = Vec::new();
+    let mut stderr = child
+        .stderr
+        .take()
+        .ok_or("Codex diagnostics are unavailable.")?;
     let exchange = async {
-        let write = async {
-            stdin.write_all(prompt.as_bytes()).await?;
-            stdin.shutdown().await
+        let write = async move {
+            // Drop the pipe to signal EOF. A CLI argument error can close it early.
+            let written = stdin.write_all(prompt.as_bytes()).await;
+            drop(stdin);
+            Ok(written)
         };
-        let read = async { stdout.take(1_048_577).read_to_end(&mut result).await };
-        tokio::try_join!(write, read)
-            .map_err(|error| format!("Communicate with Codex: {error}"))?;
-        if result.len() > 1_048_576 {
-            return Err("Codex output exceeds the response limit.".into());
-        }
-        child
+        let read = async {
+            let mut result = Vec::new();
+            stdout
+                .take(1_048_577)
+                .read_to_end(&mut result)
+                .await
+                .map_err(|error| format!("Read Codex response: {error}"))?;
+            if result.len() > 1_048_576 {
+                return Err("Codex output exceeds the response limit.".to_owned());
+            }
+            Ok(result)
+        };
+        let diagnostics = async {
+            let mut buf = Vec::new();
+            (&mut stderr)
+                .take(16_384)
+                .read_to_end(&mut buf)
+                .await
+                .map_err(|error| format!("Read Codex diagnostics: {error}"))?;
+            tokio::io::copy(&mut stderr, &mut tokio::io::sink())
+                .await
+                .map_err(|error| format!("Drain Codex diagnostics: {error}"))?;
+            Ok(buf)
+        };
+        let (written, result, diagnostics) = tokio::try_join!(write, read, diagnostics)?;
+        let status = child
             .wait()
             .await
             .map_err(|error| format!("Wait for Codex: {error}"))?;
-        Ok(result)
+        if status.success() {
+            written.map_err(|error| format!("Write Codex prompt: {error}"))?;
+        }
+        codex_reply(
+            &result,
+            (!status.success()).then(|| codex_failure(&diagnostics, status)),
+        )
     };
     tokio::time::timeout(Duration::from_secs(120), exchange)
         .await
@@ -564,6 +827,74 @@ async fn run_prompt(mut cli: Command, prompt: String) -> Result<Vec<u8>, String>
 mod tests {
     use super::*;
     use tokio::io::{duplex, AsyncBufReadExt, BufReader};
+
+    #[test]
+    fn catalogs_use_visible_models_and_their_advertised_efforts() {
+        let codex = codex_models(&serde_json::json!({"models":[
+            {"slug":"hidden","visibility":"hide"},
+            {"slug":"gpt-test","visibility":"list","display_name":"Test",
+             "supported_reasoning_levels":[{"effort":"low"},{"effort":"high"}]}
+        ]}));
+        assert_eq!(codex.len(), 1);
+        assert_eq!(codex[0].id, "gpt-test");
+        assert_eq!(codex[0].efforts, ["low", "high"]);
+        let google = google_models(&serde_json::json!({"configOptions":[
+            {"id":"model","options":[{"value":"gemini-test","name":"Gemini Test"}]},
+            {"id":"thought_level","options":[{"value":"medium"}]},
+            {"id":"mode","options":[{"value":"plan"}]}
+        ]}));
+        assert_eq!(google.len(), 1);
+        assert_eq!(google[0].name, "Gemini Test");
+        assert_eq!(google[0].efforts, ["medium"]);
+    }
+
+    #[test]
+    fn codex_arguments_preserve_cli_defaults_and_allow_explicit_settings() {
+        let files = RequestFiles {
+            path: PathBuf::new(),
+            files: Vec::new(),
+        };
+        let args = |model, effort| {
+            let cli = codex_command(Path::new("codex"), &files, model, effort).unwrap();
+            cli.as_std()
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+        let auto = args(None, Some(""));
+        assert!(!auto
+            .iter()
+            .any(|arg| arg.contains("force_login_method") || arg.contains("model")));
+        assert!(auto.iter().any(|arg| arg == "--ignore-user-config"));
+        assert!(auto.iter().any(|arg| arg == "read-only"));
+        let selected = args(Some("gpt-test.1"), Some("low"));
+        assert!(selected
+            .windows(2)
+            .any(|args| args == ["--model", "gpt-test.1"]));
+        assert!(selected
+            .windows(2)
+            .any(|args| args == ["-c", "model_reasoning_effort=\"low\""]));
+        assert!(option_id(Some("--help")).is_err());
+        assert!(option_id(Some("low\"\nother=true")).is_err());
+    }
+
+    #[test]
+    fn codex_startup_errors_are_distinct_from_incomplete_turns() {
+        let error = codex_failure(
+            b"Error: unknown configuration field 'force_login_method' private-data",
+            std::process::ExitStatus::default(),
+        );
+        assert!(error.contains("command option"));
+        assert!(!error.contains("private-data"));
+        assert_eq!(codex_reply(b"", Some(error.clone())), Err(error.clone()));
+        assert_eq!(
+            codex_reply(
+                br#"{"type":"turn.failed","error":{"message":"quota exceeded"}}"#,
+                Some(error)
+            ),
+            Err("quota exceeded".into())
+        );
+    }
 
     #[tokio::test]
     async fn google_collects_only_the_active_session_and_denies_permissions() {
@@ -603,10 +934,13 @@ mod tests {
     fn codex_requires_a_complete_turn_and_uses_its_final_message() {
         let response = b"{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"Draft\"}}\n\
                          {\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"Final\"}}\n";
-        assert!(codex_reply(response).is_err());
+        assert!(codex_reply(response, None).is_err());
         assert_eq!(
-            codex_reply(&[response.as_slice(), b"{\"type\":\"turn.completed\"}\n"].concat())
-                .unwrap(),
+            codex_reply(
+                &[response.as_slice(), b"{\"type\":\"turn.completed\"}\n"].concat(),
+                None
+            )
+            .unwrap(),
             "Final"
         );
     }

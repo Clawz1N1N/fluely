@@ -24,7 +24,9 @@ export interface CaptureBatch {
   sessionId?:string;
   screenInstructions?:string;
 }
-export interface CaptureOptions { system_audio: boolean; microphone: boolean; mode?:string }
+type AudioSource='[mic]'|'[system]';
+interface AudioWork {running?:boolean;abort:AbortController;pending:number;next?:Blob}
+export interface CaptureOptions { interval?:number; system_audio: boolean; microphone: boolean; mode?:string }
 export type AnswerChunk = string | { reset: true } | {vision:{monitor:string;text:string;timestamp?:number;frameIndex?:number}} | {context?:ContextUsage;compression?:ContextSummary};
 export interface ServicePorts {
   listen<T>(name: string, handler: (payload: T) => void): Promise<() => void>;
@@ -32,6 +34,7 @@ export interface ServicePorts {
   invoke<T = unknown>(name: string, args?: Record<string,unknown>): Promise<T>;
   initialize(): Promise<void>;
   status(): Promise<ProviderStatus>;
+  captureCapabilities?(status:ProviderStatus):{screen:boolean;audio:boolean;subscription?:string;brainId?:string};
   answer(batch: CaptureBatch, history: ServiceSnapshot['history'], signal: AbortSignal): AsyncIterable<AnswerChunk>;
   transcribe(audio: Blob, signal: AbortSignal): Promise<string|TranscriptionResult>;
   sessions?:SessionPorts;
@@ -61,7 +64,7 @@ export class ServiceController {
   private captureOperations: Promise<void> = Promise.resolve();
   private modeEpoch=0;
   private nativeAudioEpoch='0';
-  private resumeState={listening:false,continuous:false};
+  private resumeState={listening:false,continuous:false,screenActive:false};
   private sleepSettings:SleepSettings={...DEFAULT_SLEEP_SETTINGS};
   private sleepHistory:ServiceSnapshot['history']=[];
   private transitioning=false;
@@ -70,7 +73,7 @@ export class ServiceController {
   private marks: ScreenMark[] = [];
   private screenModeRevision = 0;
   private knownMonitors = new Set<string>();
-  private lastQueuedTranscriptAt=0;
+
   private recordedTranscripts:Array<{channel:string;text:string}>=[];
   constructor(public ports: ServicePorts) {
     if(ports.sessions)this.sessions=new SessionCoordinator(ports.sessions,session=>{this.snapshot.session=session;void this.publish();});
@@ -148,6 +151,7 @@ export class ServiceController {
           if(value.deleted)void this.action({action:'session_new',id:crypto.randomUUID(),source:'sessions'});
           else void this.sessions?.refresh(value.sessionId).catch(error=>this.setError(error));
         }),
+        this.bind('capture-settings-changed',()=>{void this.refreshStatus().catch(error=>this.setError(error));}),
         this.bind('shell-settings-changed',()=>{void (this.snapshot.ready?this.refreshStatus():this.start()).catch(error=>this.setError(error));}),
         this.bind('providers-status',()=>{
           // Registry changes must reach visible windows without waiting for a
@@ -182,7 +186,7 @@ export class ServiceController {
       this.snapshot.ready=true;
       await this.refreshStatus();await this.publish(true);
       if(!this.currentLifecycle(lifecycle))return;
-      this.ticker=setInterval(()=>{void this.refreshStatus().catch(error=>this.setError(error));},1000);
+      this.ticker=setInterval(()=>{if(!this.snapshot.busy&&!this.snapshot.listening&&!this.snapshot.continuous&&!this.snapshot.nextAllowedAt)return;void this.refreshStatus().catch(error=>this.setError(error));},2000);
     } catch(error) {
       if(!this.currentLifecycle(lifecycle))return;
       this.snapshot.ready=false;this.bootFailed=true;this.setError(error);await this.publish(true).catch(()=>{});
@@ -191,28 +195,118 @@ export class ServiceController {
   }
   async refreshStatus(): Promise<void> {
     const status=await this.ports.status();if(!this.alive)return;
+    const capabilities=this.ports.captureCapabilities?.(status)??{screen:true,audio:true};
+    this.allowedAudio=capabilities.audio;this.snapshot.screenSupported=capabilities.screen;
+    if(!capabilities.screen&&(this.snapshot.screenActive||this.snapshot.allowScreenCapture||this.snapshot.screenMarksEnabled))await this.setScreen(false);
+    if(capabilities.subscription){
+      this.snapshot.neutral=false;this.snapshot.nextAllowedAt=null;
+      this.snapshot.currentModel=capabilities.subscription;
+      this.snapshot.requestCounts={...INITIAL_SERVICE_STATE.requestCounts};
+      this.snapshot.requestLimits={...INITIAL_SERVICE_STATE.requestLimits};
+    }else{
     this.snapshot.neutral=status.neutral;this.snapshot.nextAllowedAt=status.nextAllowedAt;
-    const current=status.providers.find(p=>p.id===status.currentProviderId);
+    const current=status.providers.find(p=>p.id===(capabilities.brainId??status.currentProviderId));
     this.snapshot.currentModel=current?.model??null;
     if(current?.used)this.snapshot.requestCounts=current.used;
     else if(status.globalUsed)this.snapshot.requestCounts=status.globalUsed;
     if(current)this.snapshot.requestLimits={per_second:current.limit_per_second??0,per_minute:current.limit_per_minute??0,per_hour:current.limit_per_hour??0,per_day:current.limit_per_day??0};
     else if(status.globalLimits)this.snapshot.requestLimits=status.globalLimits;
+    }
     this.snapshot.shell=await this.ports.invoke<ShellSettings>('get_shell_settings');
     this.capture=await this.ports.invoke<CaptureOptions>('get_capture_settings');
-    if(!this.snapshot.sleeping&&(this.snapshot.listening||Date.now()-this.lastQueuedTranscriptAt<3_605_000))await this.ports.invoke('flush_continuous');
     await this.reconcileCapture();
     await this.publish();
+  }
+  private allowedAudio=true;
+  private readonly overrides:Partial<Record<AudioSource,boolean>>={};
+  private readonly channels:Record<AudioSource,AudioWork>={
+    '[mic]':{abort:new AbortController(),pending:0},
+    '[system]':{abort:new AbortController(),pending:0},
+  };
+  private async mute(channel:AudioSource) {
+    const prior=this.channels[channel];
+    prior.abort.abort();
+    this.channels[channel]={abort:new AbortController(),pending:0};
+    this.recordedTranscripts=this.recordedTranscripts.filter(item=>item.channel!==channel);
+    await this.ports.invoke('discard_capture_channel',{channel});
+  }
+  private syncCaptureState(){
+    Object.assign(this.snapshot,{
+      micActive:this.microphoneCapturing,systemActive:this.systemCapturing,
+      micTranscribing:this.channels['[mic]'].pending>0,
+      systemTranscribing:this.channels['[system]'].pending>0,
+      captureInterval:this.capture.interval??5,
+    });
+  }
+  private async toggleAudio(channel:AudioSource){
+    const mic=channel==='[mic]';
+    const active=mic?this.microphoneCapturing:this.systemCapturing;
+    if(!active&&!this.allowedAudio)throw new Error('Choose a speech recognition model first.');
+    const old={...this.overrides},listening=this.snapshot.listening;
+    // A single button starts only its own source, even when both defaults are on.
+    if(!listening)this.overrides[mic?'[system]':'[mic]']=false;
+    this.overrides[channel]=!active;
+    this.snapshot.listening=!active||(mic?this.systemCapturing:this.microphoneCapturing);
+    try{
+      await this.reconcileCapture();
+      if(!this.snapshot.listening&&!this.snapshot.screenActive)this.snapshot.continuous=false;
+    }catch(error){
+      this.overrides['[mic]']=old['[mic]'];this.overrides['[system]']=old['[system]'];
+      this.snapshot.listening=listening;await this.reconcileCapture();throw error;
+    }
+  }
+  private async sendAudio(channel?:AudioSource){
+    const inputs=(['[mic]','[system]'] as const).filter(source=>
+      (!channel||channel===source)&&(source==='[mic]'?this.microphoneCapturing:this.systemCapturing));
+    for(const source of inputs){
+      const work=this.channels[source];
+      if(work.next)continue;
+      work.pending++;
+      this.syncCaptureState();await this.publish(true);
+      try{await this.ports.invoke('flush_audio_segment',{channel:source});}
+      finally{work.pending--;this.syncCaptureState();}
+    }
+    // The native event starts STT asynchronously. A ready transcript can go
+    // immediately, while the completion of new STT always drains the queue.
+    await this.ports.invoke('send_audio_context');
+  }
+  private async setScreen(enabled:boolean){
+    if(enabled){
+      if(!this.snapshot.screenSupported)throw new Error('This model does not support images.');
+      const settings=await this.ports.invoke<CaptureOptions>('get_capture_settings');
+      if(settings.mode==='manual')await this.ports.invoke('update_capture_settings',{settings:{...settings,mode:'interval'}});
+      await this.ports.invoke('start_continuous');
+    }else{
+      this.screenModeRevision++;
+      this.snapshot.allowScreenCapture=false;
+      const clearMarks=this.snapshot.screenMarksEnabled;
+      this.snapshot.screenMarksEnabled=false;
+      await this.ports.invoke('stop_continuous');
+      if(clearMarks)await this.clearScreenMarks();
+      this.ports.resetContext?.();
+    }
+    this.snapshot.screenActive=enabled;
+    if(!enabled&&!this.snapshot.listening)this.snapshot.continuous=false;
   }
   private reconcileCapture(): Promise<void> {
     const operation=async()=>{
       const listening=this.alive&&this.snapshot.listening;
-      if(!listening||(!this.snapshot.sleeping&&!this.capture.system_audio)){
-        if(this.systemCapturing){await this.ports.invoke('stop_system_audio_capture');this.systemCapturing=false;}
-      }else if(!this.systemCapturing){await this.ports.invoke('start_system_audio_capture');this.systemCapturing=true;}
-      if(!listening||this.snapshot.sleeping||!this.capture.microphone){
-        if(this.microphoneCapturing){await this.ports.invoke('stop_microphone');this.microphoneCapturing=false;}
-      }else if(!this.microphoneCapturing){await this.ports.invoke('start_microphone',{deviceId:null});this.microphoneCapturing=true;}
+      const system=listening&&(this.snapshot.sleeping||(this.allowedAudio&&(this.overrides['[system]']??this.capture.system_audio)));
+      const mic=listening&&!this.snapshot.sleeping&&this.allowedAudio&&(this.overrides['[mic]']??this.capture.microphone);
+      try{
+        if(!system&&this.systemCapturing){
+          this.systemCapturing=false;
+          try{await this.mute('[system]');}finally{await this.ports.invoke('stop_system_audio_capture');}
+        }
+        if(!mic&&this.microphoneCapturing){
+          // Preserve the legacy stop callback for unsegmented Listen sessions.
+          const legacy=this.capture.interval===undefined&&!this.snapshot.listening&&this.overrides['[mic]']===undefined;
+          try{if(!legacy){this.microphoneCapturing=false;await this.mute('[mic]');}}
+          finally{await this.ports.invoke('stop_microphone');this.microphoneCapturing=false;}
+        }
+        if(system&&!this.systemCapturing){await this.ports.invoke('start_system_audio_capture',{segmented:true});this.systemCapturing=true;}
+        if(mic&&!this.microphoneCapturing){await this.ports.invoke('start_microphone',{deviceId:null,segmented:true});this.microphoneCapturing=true;}
+      }finally{this.syncCaptureState();}
     };
     const next=this.captureOperations.catch(()=>{}).then(operation);this.captureOperations=next;return next;
   }
@@ -224,25 +318,29 @@ export class ServiceController {
     const sleeping=!this.snapshot.sleeping;
     if(sleeping){
       this.sleepSettings=await this.ports.invoke<SleepSettings>('get_sleep_settings')??{...DEFAULT_SLEEP_SETTINGS};
-      this.resumeState={listening:this.snapshot.listening,continuous:this.snapshot.continuous};
+      this.resumeState={listening:this.snapshot.listening,continuous:this.snapshot.continuous,screenActive:this.snapshot.screenActive};
     }
-    this.modeEpoch++;this.lastQueuedTranscriptAt=0;this.abort.abort();this.abort=new AbortController();this.ports.speech.stop();
+    this.modeEpoch++;this.abort.abort();this.abort=new AbortController();this.ports.speech.stop();
+    if(this.systemCapturing){
+      this.systemCapturing=false;
+      try{await this.mute('[system]');}finally{await this.ports.invoke('stop_system_audio_capture');}
+    }
     this.snapshot.sleeping=sleeping;this.sleepHistory=[];
     try{this.nativeAudioEpoch=await this.ports.invoke<string>('set_sleep_mode',{sleeping})??String(this.modeEpoch);}
     catch(error){
       this.snapshot.sleeping=!sleeping;this.microphoneCapturing=false;
-      if(!this.snapshot.sleeping&&this.snapshot.continuous)await this.ports.invoke('start_continuous').catch(()=>{});
+      if(!this.snapshot.sleeping&&this.snapshot.screenActive&&this.snapshot.screenSupported)await this.ports.invoke('start_continuous').catch(()=>{});
       await this.reconcileCapture().catch(()=>{});throw error;
     }
     if(sleeping){
       await this.clearScreenMarks();
-      this.snapshot.continuous=false;this.snapshot.listening=true;
+      this.snapshot.screenActive=false;this.snapshot.continuous=false;this.snapshot.listening=true;
       await this.reconcileCapture();
       await this.ports.invoke('close_answer_window');this.snapshot.answerVisible=false;
     }else{
       await this.ports.invoke('stop_sleep_alarm');
       Object.assign(this.snapshot,this.resumeState);
-      if(this.snapshot.continuous)await this.ports.invoke('start_continuous');
+      if(this.snapshot.screenActive&&this.snapshot.screenSupported)await this.ports.invoke('start_continuous');else this.snapshot.screenActive=false;
     }
     await this.reconcileCapture();
   }
@@ -263,27 +361,40 @@ export class ServiceController {
           }
           case 'listen': {
             const next=!this.snapshot.listening;
+            if(next){this.overrides['[mic]']=undefined;this.overrides['[system]']=undefined;}
             this.snapshot.listening=next;
             try { await this.reconcileCapture(); }
             catch(error){this.snapshot.listening=!next;await this.reconcileCapture();throw error;}
             break;
           }
+          case 'toggle_mic':await this.toggleAudio('[mic]');break;
+          case 'toggle_system':await this.toggleAudio('[system]');break;
+          case 'toggle_screen':await this.setScreen(!this.snapshot.screenActive);break;
           case 'continuous': {
             const next=!this.snapshot.continuous;
             if(next){
-              const settings=await this.ports.invoke<CaptureOptions>('get_capture_settings');
-              if(settings.mode==='manual')await this.ports.invoke('update_capture_settings',{settings:{...settings,mode:'interval'}});
-              this.capture=await this.ports.invoke<CaptureOptions>('get_capture_settings');
-              await this.ports.invoke('start_continuous');
-              this.snapshot.listening=true;
-              try { await this.reconcileCapture(); }
-              catch(error){this.snapshot.listening=false;await this.reconcileCapture();await this.ports.invoke('stop_continuous');throw error;}
-            }else{await this.ports.invoke('stop_continuous');this.snapshot.listening=false;await this.reconcileCapture();}
+              if(!this.snapshot.screenSupported&&!this.allowedAudio)throw new Error('Choose a speech recognition model first.');
+              const wasScreen=this.snapshot.screenActive,wasListening=this.snapshot.listening;
+              if(this.snapshot.screenSupported&&!wasScreen)await this.setScreen(true);
+              this.snapshot.listening=this.allowedAudio;
+              try {await this.reconcileCapture();}
+              catch(error){
+                this.snapshot.listening=wasListening;
+                if(!wasScreen)await this.setScreen(false);
+                await this.reconcileCapture();throw error;
+              }
+            }else{
+              await this.setScreen(false);this.snapshot.listening=false;await this.reconcileCapture();
+            }
             this.snapshot.continuous=next;break;
           }
-          case 'screenshot':await this.ports.invoke('capture_now');break;
-          case 'send_screen':await this.ports.invoke('send_screen_context');break;
-          case 'send_transcript':await this.ports.invoke('send_audio_context');break;
+          case 'screenshot':
+          case 'send_screen':
+            if(!this.snapshot.screenSupported)throw new Error('This model does not support images.');
+            await this.ports.invoke('send_screen_context');break;
+          case 'send_mic':await this.sendAudio('[mic]');break;
+          case 'send_system':await this.sendAudio('[system]');break;
+          case 'send_transcript':await this.sendAudio();break;
           case 'screen_marks':
             this.snapshot.screenMarksEnabled=!this.snapshot.screenMarksEnabled;
             this.screenModeRevision++;
@@ -291,6 +402,7 @@ export class ServiceController {
             break;
           case 'clear_screen_marks':await this.clearScreenMarks();break;
           case 'allow_screen_capture':
+            if(!this.snapshot.allowScreenCapture&&!this.snapshot.screenSupported)throw new Error('This model does not support images.');
             this.snapshot.allowScreenCapture=!this.snapshot.allowScreenCapture;
             if(!this.snapshot.allowScreenCapture)this.screenModeRevision++;
             break;
@@ -336,9 +448,9 @@ export class ServiceController {
     if(!this.sessions)throw new Error('Chat session storage is unavailable.');
     // Invalidate queued/in-flight batches before changing their conversation owner.
     this.transitioning=true;
-    this.modeEpoch++;this.lastQueuedTranscriptAt=0;this.abort.abort();this.abort=new AbortController();this.ports.speech.stop();
+    this.modeEpoch++;this.abort.abort();this.abort=new AbortController();this.ports.speech.stop();
     try{
-    const continuous=this.snapshot.continuous;
+    const continuous=this.snapshot.screenActive;
     const listening=this.snapshot.listening;
     this.snapshot.listening=false;await this.reconcileCapture();
     await this.ports.invoke('stop_continuous');
@@ -346,7 +458,7 @@ export class ServiceController {
     this.nativeAudioEpoch=await this.ports.invoke<string>('set_sleep_mode',{sleeping:this.snapshot.sleeping})??this.nativeAudioEpoch;
     await this.clearScreenMarks();
     const session=await this.sessions.select(id);this.recordedTranscripts=[];
-    this.snapshot.sessionRevision++;
+    this.snapshot.lastSent=null;this.snapshot.sessionRevision++;
     this.sleepHistory=[];
     this.ports.resetContext?.();
     this.snapshot.history=session?sessionHistory(session):[];
@@ -387,7 +499,7 @@ export class ServiceController {
       const screenRevision=this.screenModeRevision;
       const screenMode=!sleeping&&this.snapshot.screenMarksEnabled;
       const explicitQuestion=(input.questions??[input.question??'']).some(question=>question.trim());
-      const permitCapture=!sleeping&&(this.snapshot.allowScreenCapture||screenMode)&&explicitQuestion;
+      const permitCapture=!sleeping&&this.snapshot.screenSupported&&(this.snapshot.allowScreenCapture||screenMode)&&explicitQuestion;
       const hasScreenshot=input.frames.some(frame=>frame.monitor!=='attachment');
       const guardCommands=screenMode||permitCapture;
       let answerArchived=false;
@@ -397,7 +509,12 @@ export class ServiceController {
       try {
         if(deliveredDuringTransition||epoch!==this.modeEpoch)throw new Error('Request cancelled by Sleep mode transition.');
         if(sleeping&&!input.transcript.length)throw new Error('Ordinary actions are unavailable during Sleep mode.');
+        if(hasScreenshot&&!this.snapshot.screenSupported)throw new Error('This model does not support images.');
         await this.saveBatch(input);
+        if(!sleeping&&(hasScreenshot||input.transcript.length))this.snapshot.lastSent={
+          at:Date.now(),requestId:String(batch.request_id),frames:input.frames.filter(frame=>frame.monitor!=='attachment').length,
+          mic:input.transcript.filter(item=>item.channel==='[mic]').length,system:input.transcript.filter(item=>item.channel==='[system]').length
+        };
         await this.publish(true);
         const historyForAnswer=structuredClone(sleeping?this.sleepHistory:this.snapshot.history);
         for(let round=0;round<2;round++){
@@ -437,6 +554,7 @@ export class ServiceController {
             const offset=input.frames.length;
             for(const [index,frame] of frames.entries())if(this.sessions)await this.sessions.append({kind:'screenshot',timestamp:Date.now(),text:frame.monitor,request_id:batch.request_id,frame_index:offset+index},{mime:imageMime(frame.jpeg_base64),base64:frame.jpeg_base64});
             input={...input,frames:[...input.frames,...frames]};
+            this.snapshot.lastSent={at:Date.now(),requestId:String(batch.request_id),frames:frames.length,mic:0,system:0};
             raw='';parser=new StructuredParser();continue;
           }
           if(result.capture)throw new Error('Screen capture is not available for this reply.');
@@ -482,18 +600,27 @@ export class ServiceController {
   }
   async audio(blob: Blob, channel:'[system]'|'[mic]',ownedFinalSegment=false): Promise<void> {
     if(this.transitioning)return;
-    const epoch=this.modeEpoch;const signal=this.abort.signal;
+    const epoch=this.modeEpoch;const work=this.channels[channel];
+    const signal=AbortSignal.any([this.abort.signal,work.abort.signal]);
     const nativeEpoch=this.nativeAudioEpoch;
     const mode=this.snapshot.sleeping?'sleep':'awake';
     if(this.snapshot.sleeping&&channel==='[mic]')return;
     const finishingOwnedMicrophone=ownedFinalSegment&&channel==='[mic]'&&this.microphoneCapturing;
     if(!this.alive||(!this.snapshot.listening&&!finishingOwnedMicrophone))return;
-    await this.ports.invoke('continuous_set_audio_pending',{pending:true});
+    if(channel==='[mic]'?!this.microphoneCapturing:!this.systemCapturing)return;
+    if(work.running){
+      if(work.next){this.setError(new Error('Speech recognition is falling behind. Increase the send interval.'));return;}
+      work.next=blob;return;
+    }
+    work.running=true;work.pending++;this.syncCaptureState();void this.publish(true);
+    let acquired=false;
     try{
+      await this.ports.invoke('continuous_set_audio_pending',{pending:true});acquired=true;
       const prepared=this.sessions?await recordingMedia(blob):undefined;
       if(!this.alive||signal.aborted||epoch!==this.modeEpoch||this.transitioning)return;
       const timestamp=prepared?.timestamp??Date.now();
       const recording=this.sessions&&prepared?await this.sessions.appendOwned({kind:'audio',timestamp,text:'',channel,mode},prepared.media):undefined;
+      if(signal.aborted||epoch!==this.modeEpoch)return;
       const result=await this.ports.transcribe(blob,signal);const text=typeof result==='string'?result:result.text;
       if(text.trim()&&this.alive&&!signal.aborted&&epoch===this.modeEpoch){
         if(this.sessions){
@@ -506,12 +633,17 @@ export class ServiceController {
           this.recordedTranscripts.push({channel,text});
         }
         await this.ports.invoke('continuous_add_transcript',{channel,text,expectedEpoch:nativeEpoch});
-        this.lastQueuedTranscriptAt=Date.now();
       }
     }catch(error){if(this.alive&&!signal.aborted)this.setError(error);}
     finally{
-      await this.ports.invoke('continuous_set_audio_pending',{pending:false});
-      if(this.alive)await this.ports.invoke('flush_continuous');
+      work.pending--;work.running=false;
+      const next=work.next;work.next=undefined;
+      this.syncCaptureState();void this.publish();
+      if(acquired){
+        await this.ports.invoke('continuous_set_audio_pending',{pending:false});
+        if(this.alive)await this.ports.invoke('flush_continuous');
+      }
+      if(next&&!signal.aborted&&this.alive)void this.audio(next,channel).catch(error=>this.setError(error));
     }
   }
   stop(): Promise<void> {
@@ -527,7 +659,7 @@ export class ServiceController {
       await Promise.allSettled([this.ports.invoke('stop_continuous'),this.ports.invoke('stop_system_audio_capture'),this.ports.invoke('stop_microphone')]);
       await Promise.allSettled([this.ports.invoke('stop_sleep_alarm'),this.ports.invoke('set_sleep_mode',{sleeping:false})]);
       this.systemCapturing=false;this.microphoneCapturing=false;
-      this.snapshot.sleeping=false;this.snapshot.continuous=false;
+      this.snapshot.sleeping=false;this.snapshot.continuous=false;this.snapshot.screenActive=false;
     })();
     return this.stopping;
   }

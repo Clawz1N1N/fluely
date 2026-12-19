@@ -4,12 +4,12 @@ import {ServiceController} from '../src/lib/overlay/service-controller.ts';
 import {INITIAL_SERVICE_STATE} from '../src/lib/overlay/contracts.ts';
 import {wavRecordingStart,sessionHistory} from '../src/lib/overlay/session-store.ts';
 
-function fixture(){
+function fixture(microphone=false){
   const sessions=new Map();let next=0;const handlers=new Map();
   const store={create:async title=>{const s={id:String(++next),title,created_at:1,updated_at:1,events:[]};sessions.set(s.id,s);return structuredClone(s);},
     get:async id=>structuredClone(sessions.get(id)),append:async(id,event)=>{sessions.get(id).events.push(structuredClone(event));return structuredClone(event);}};
   const ports={sessions:store,listen:async(name,handler)=>{handlers.set(name,handler);return()=>{};},emit:async()=>{},initialize:async()=>{},
-    invoke:async name=>name==='get_shell_settings'?INITIAL_SERVICE_STATE.shell:name==='get_capture_settings'?{microphone:false,system_audio:true}:name==='get_tts_settings'?{enabled:false,rate:1}:undefined,
+    invoke:async name=>name==='get_shell_settings'?INITIAL_SERVICE_STATE.shell:name==='get_capture_settings'?{microphone,system_audio:true}:name==='get_tts_settings'?{enabled:false,rate:1}:undefined,
     status:async()=>({providers:[],neutral:false,nextAllowedAt:null}),answer:async function*(){yield '<main>Answer</main><side>Details</side><speak>Answer</speak>';},transcribe:async()=> 'recorded text',
     speech:{update(){},stop(){},pause(){},seek(){},toggle:async()=>{}}};
   return{controller:new ServiceController(ports),sessions,store,handlers};
@@ -40,7 +40,7 @@ test('selecting an old chat restores all context and a dashboard rename refreshe
   finally{await f.controller.stop();}
 });
 test('raw audio and labeled transcript survive a transcription failure or a successful batch',async()=>{
-  const f=fixture();await f.controller.start();
+  const f=fixture(true);await f.controller.start();
   try{await f.controller.action({id:'listen',action:'listen',source:'test'});f.controller.ports.transcribe=async()=>{throw new Error('STT failed');};
     await f.controller.audio(new Blob(['RIFF bytes'],{type:'audio/wav'}),'[system]');
     assert.equal(f.controller.snapshot.session.events[0].kind,'audio');assert.equal(f.controller.snapshot.session.events[0].channel,'[system]');
