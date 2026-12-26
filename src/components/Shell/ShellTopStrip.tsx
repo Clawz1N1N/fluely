@@ -24,7 +24,7 @@ export const ShellTopStrip: React.FC = () => {
       title={connectionError ?? undefined}
     >
       <Shimmer enabled={snapshot.shell.shimmer} speed={snapshot.shell.shimmer_speed} />
-      <ShellControls snapshot={snapshot} act={act} actions={side==='top'?SHELL_ACTIONS.slice(0,4):SHELL_ACTIONS.slice(4)} />
+      <ShellControls snapshot={snapshot} act={act} actions={side==='top'?SHELL_ACTIONS.slice(0,5):SHELL_ACTIONS.slice(5)} />
     </div>
   );
 };

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
+import { subscriptionText } from '@/lib/overlay/subscription-text';
 import { emit, emitTo, listen } from '@tauri-apps/api/event';
 import { ServiceController, type CaptureBatch, type AnswerChunk } from '@/lib/overlay/service-controller';
 import { SpeechController, type SpeechSettings } from '@/lib/overlay/speech-controller';
@@ -111,10 +112,19 @@ export async function* answer(batch:CaptureBatch,history:ServiceSnapshot['histor
     ];
     const command=preferences.use_google_subscription?'ask_google_subscription':'ask_chatgpt_subscription';
     const google=preferences.use_google_subscription;
-    const reply=await invoke<string>(command,{
+    const args={
       model:(google?preferences.agy_model:preferences.codex_model)||undefined,
       reasoningEffort:(google?preferences.agy_effort:preferences.codex_effort)||undefined,
-      prompt:messages.join('\n\n'),images:batch.frames.slice(-10).map(frame=>frame.jpeg_base64)});
+      prompt:messages.join('\n\n'),images:batch.frames.slice(-10).map(frame=>frame.jpeg_base64)};
+    if(google){
+      yield* subscriptionText(signal,receive=>{
+        const onChunk=new Channel<string>();
+        onChunk.onmessage=receive;
+        return invoke<string>(command,{...args,onChunk});
+      });
+      return;
+    }
+    const reply=await invoke<string>(command,args);
     if(signal.aborted)throw new DOMException('Aborted','AbortError');
     yield reply;return;
   }

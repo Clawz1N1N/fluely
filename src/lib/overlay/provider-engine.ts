@@ -10,7 +10,7 @@ import type { ProviderEntry, ProviderKind, ProviderStatus } from './provider-typ
 import type { Message } from '@/types';
 import {selectRankedProvider,abortableDelay} from './provider-selection';
 import curl2Json from '@bany/curl-to-json';
-import {deepVariableReplacer,getByPath} from '../functions/common.function';
+import {blobToBase64,deepVariableReplacer,getByPath} from '../functions/common.function';
 import {discoverModels,type ModelInfo} from './model-catalog';
 import {fitModelHistory,outputParameters,outputTokenCeiling,imageMime,reasoningParameters,tokenUsage,type TokenUsage} from './model-request';
 import {agentRequestOptions,ToolCallAccumulator,agentToolReply} from './agent-tools';
@@ -173,23 +173,24 @@ export async function transcribeWithProvider(entry: ProviderEntry, audio: Blob, 
   await reserveTokens(entry,audio.size+(entry.max_output_tokens??16384),signal);
   if(entry.preset==='local-gguf-asr'){
     if(signal?.aborted)throw new DOMException('Aborted','AbortError');
-    const bytes=new Uint8Array(await audio.arrayBuffer());let binary='';for(const byte of bytes)binary+=String.fromCharCode(byte);
-    const text=await invoke<string>('transcribe_gguf_asr_audio',{audioBase64:btoa(binary),providerId:entry.id});
+    const audioBase64=await blobToBase64(audio);
+    if(signal?.aborted)throw new DOMException('Aborted','AbortError');
+    const text=await invoke<string>('transcribe_gguf_asr_audio',{audioBase64,providerId:entry.id});
     if(signal?.aborted)throw new DOMException('Aborted','AbortError');return text;
   }
   if(entry.preset==='system-stt'){
-    const bytes=new Uint8Array(await audio.arrayBuffer());
-    let binary='';for(const byte of bytes)binary+=String.fromCharCode(byte);
-    return invoke('transcribe_system_audio',{audioBase64:btoa(binary),language:entry.model});
+    const audioBase64=await blobToBase64(audio);
+    if(signal?.aborted)throw new DOMException('Aborted','AbortError');
+    return invoke('transcribe_system_audio',{audioBase64,language:entry.model});
   }
   const variables=await providerVariables(entry);
   if(entry.curl)return fetchSTT({provider:{id:entry.id,curl:entry.curl,responseContentPath:entry.response_content_path},selectedProvider:{provider:entry.id,variables},audio,signal,registryReserved:true});
   if(entry.preset==='google'){
     const key=variables.API_KEY??variables.api_key;
-    const bytes=new Uint8Array(await audio.arrayBuffer());let binary='';for(const byte of bytes)binary+=String.fromCharCode(byte);
+    const audioBase64=await blobToBase64(audio);
     const response=await providerFetch(`${entry.base_url.replace(/\/$/,'')}/models/${encodeURIComponent(entry.model)}:generateContent`,{
       method:'POST',headers:{'Content-Type':'application/json',...(key?{'x-goog-api-key':key}:{})},
-      body:JSON.stringify({contents:[{parts:[{text:'Transcribe the audio accurately. Return only the transcript, without commentary.'},{inline_data:{mime_type:audio.type||'audio/wav',data:btoa(binary)}}]}],generationConfig:outputParameters(entry)}),signal,
+      body:JSON.stringify({contents:[{parts:[{text:'Transcribe the audio accurately. Return only the transcript, without commentary.'},{inline_data:{mime_type:audio.type||'audio/wav',data:audioBase64}}]}],generationConfig:outputParameters(entry)}),signal,
     });
     if(!response.ok)throw await ProviderHttpError.fromResponseBody(response,requestSecrets(entry,variables));
     const json=await response.json();observeUsage(entry,json);const text=json.candidates?.[0]?.content?.parts?.map((part:{text?:string})=>part.text??'').join('');

@@ -16,6 +16,9 @@ import {attachmentPrompt,attachmentImages,attachmentFiles,type ChatAttachment} f
 import {LiveScreen} from '../LiveScreen';
 import './chat.css';
 import {ContextIndicator} from './ContextIndicator';
+import {Volume2,VolumeX} from 'lucide-react';
+import {SendCountdown} from './SendCountdown';
+import {SubscriptionLimits} from './SubscriptionLimits';
 
 /** The answer window is a view of the persistent hidden-main service. */
 export const AnswerWindow: React.FC = () => {
@@ -34,7 +37,6 @@ export const AnswerWindow: React.FC = () => {
   const inputRef = useRef<HTMLInputElement>(null);
   const chatRef = useRef<HTMLDivElement>(null);
   const mounted = useRef(false);
-  const editing = useRef(false);
   const focusRevision = useRef(0);
   const policyQueue = useRef<Promise<unknown>>(Promise.resolve());
   const drag = useShellDrag('free');
@@ -47,7 +49,6 @@ export const AnswerWindow: React.FC = () => {
   }, []);
   const endEditing = useCallback(() => {
     focusRevision.current++;
-    editing.current = false;
     setInteractive(false);
     void setEditing(false).catch(() => { if (mounted.current) setFocusError('Не вдалося завершити введення.'); });
   }, [setEditing]);
@@ -56,7 +57,6 @@ export const AnswerWindow: React.FC = () => {
     try {
       await setEditing(true);
       if (!mounted.current || revision !== focusRevision.current) return;
-      editing.current = true;
       setInteractive(true);
       setFocusError(null);
       inputRef.current?.focus();
@@ -70,14 +70,15 @@ export const AnswerWindow: React.FC = () => {
     void refreshShortcut();
     let stopShortcuts:UnlistenFn|undefined;
     void listen('shortcuts-updated',()=>void refreshShortcut()).then(stop=>{if(disposed)stop();else stopShortcuts=stop;}).catch(console.error);
+    let received=false;
     void listen<boolean>('answer-interaction-changed',event=>{
       if(disposed)return;
-      editing.current=event.payload;setInteractive(event.payload);
+      received=true;setInteractive(event.payload);
       if(!event.payload)inputRef.current?.blur();
     }).then(async stop=>{
       if(disposed){stop();return;}off=stop;
       const value=await invoke<boolean>('get_answer_interaction');
-      if(!disposed){editing.current=value;setInteractive(value);}
+      if(!disposed&&!received)setInteractive(value);
     }).catch(console.error);
     return()=>{disposed=true;off?.();stopShortcuts?.();};
   },[]);
@@ -88,11 +89,9 @@ export const AnswerWindow: React.FC = () => {
     void listen('answer-focus-input', () => { if (!disposed) void beginEditing(); }).then(unlisten => {
       if (disposed) unlisten(); else stop = unlisten;
     }).catch(console.error);
-    return () => { disposed = true; mounted.current = false; stop?.(); endEditing(); };
-  }, [beginEditing, endEditing]);
-  useEffect(() => {
-    if (!snapshot.answerVisible) { inputRef.current?.blur(); endEditing(); }
-  }, [snapshot.answerVisible, endEditing]);
+    // Native hide_answer exits interaction. The initial snapshot is not a hide event.
+    return () => { disposed = true; mounted.current = false; stop?.(); focusRevision.current++; };
+  }, [beginEditing]);
   useEffect(() => {
     if (!snapshot.nextAllowedAt) return;
     setNow(Date.now());
@@ -140,8 +139,13 @@ export const AnswerWindow: React.FC = () => {
     <div className="chat-header" {...(interactive?drag.handlers:{})}>
       <AudioLines size={17} className="text-teal-300"/><strong>Fluely</strong>
       <span className="min-w-0 flex-1 truncate text-[11px] text-white/70" id="rate-limit-status"
-        aria-live="polite" title={status+' · '+counts}>{status} · {counts}</span>
+        aria-live="polite" title={status}><SubscriptionLimits snapshot={snapshot} fallback={counts}/> · {status}</span>
       <div className="flex items-center" aria-label={t('Speech playback')}>
+        <button type="button" className="chat-icon" role="switch" aria-checked={snapshot.tts.enabled}
+          aria-label={t('Speech playback')} disabled={!enabled}
+          title={t(snapshot.tts.enabled?'Mute narration':'Enable narration')} onClick={()=>void act('tts')}>
+          {snapshot.tts.enabled?<Volume2 size={16}/>:<VolumeX size={16}/>}
+        </button>
         {playback.map(([action,label,Icon])=><button key={action} type="button" className="chat-icon"
           aria-label={label} title={label} onClick={()=>void act(action)}
           disabled={!interactive||(!snapshot.tts.speaking&&!snapshot.tts.paused)}><Icon size={14}/></button>)}
@@ -154,13 +158,16 @@ export const AnswerWindow: React.FC = () => {
     </div>
     {(connectionError || focusError || snapshot.error) && <p role="alert" className="mx-3 mt-1 max-h-16 shrink-0 overflow-auto break-words rounded-lg bg-rose-500/10 px-3 py-1 text-xs text-rose-200">{connectionError ?? focusError ?? snapshot.error}</p>}
     <ChatPanels snapshot={snapshot}/>
-    <SendActivity key={snapshot.session?.id} lastSent={snapshot.lastSent}/>
+    <div className="flex shrink-0 items-center justify-between gap-2 pr-3">
+      <div className="min-w-0 flex-1"><SendActivity key={snapshot.session?.id} lastSent={snapshot.lastSent}/></div>
+      <SendCountdown snapshot={snapshot}/>
+    </div>
     <TranscriptStreams snapshot={snapshot} interactive={enabled} canRecord={snapshot.availability.stt}
       canSend={canSend} act={act} levels={levels} shortcuts={sendShortcuts}/>
     <div className="chat-tools">
       <SessionPicker interactive={interactive} sessionId={snapshot.session?.id} title={snapshot.session?.title} act={act}/>
       <button type="button" className="chat-icon" disabled={!canSend||(!snapshot.micActive&&!snapshot.systemActive)}
-        aria-label={t('Send transcript now')} title={[t('Send transcript now'),sendShortcuts.send_transcript].filter(Boolean).join(' · ')}
+        aria-label={t('Send selected sources now')} title={[t('Send selected sources now'),sendShortcuts.send_transcript].filter(Boolean).join(' · ')}
         onClick={()=>void act('send_transcript')}><Send size={14}/></button>
       <button type="button" className="chat-icon" role="switch" aria-checked={snapshot.continuous}
         title={t('Auto Mode')} aria-label={t('Auto Mode')}

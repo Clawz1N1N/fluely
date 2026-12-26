@@ -107,6 +107,7 @@ pub struct ShellState {
     lifecycle: Mutex<()>,
     answer_editing: AtomicBool,
     hidden: AtomicBool,
+    status_visible: AtomicBool,
     answer_was_visible: AtomicBool,
     hidden_windows:Mutex<HashSet<String>>,
     #[cfg(target_os = "windows")]
@@ -122,6 +123,7 @@ impl Default for ShellState {
             lifecycle: Mutex::new(()),
             answer_editing: AtomicBool::new(false),
             hidden: AtomicBool::new(false),
+            status_visible: AtomicBool::new(false),
             answer_was_visible: AtomicBool::new(false),
             #[cfg(target_os = "windows")]
             previous_foreground: Mutex::new(None),
@@ -146,6 +148,7 @@ pub fn load_layout<R: Runtime>(app: &AppHandle<R>) -> ShellLayout {
         Ok(content) => {
             let mut layout:ShellLayout=serde_json::from_str(&content)
                 .unwrap_or_else(|_| ShellLayout::default_for_mode(UiMode::default()));
+            crate::overlay_layout::upgrade_screen_controls(&mut layout.custom_panels);
             if layout.appearance_version<2 {
                 layout.answer_opacity=0.32;layout.strip_opacity=0.28;
                 layout.shimmer=false;layout.appearance_version=2;
@@ -183,7 +186,7 @@ fn update_layout<R: Runtime>(
 
 /// Default strip/button geometry.
 pub const STRIP_THICKNESS: u32 = 54;
-pub const STRIP_LENGTH: u32 = 186;
+pub const STRIP_LENGTH: u32 = 230; // 5 × 36 px, 4 × 8 px gaps, 2 × 9 px edges
 pub const BUTTON_SIZE: u32 = 44;
 
 struct MonitorGeometry {
@@ -579,8 +582,7 @@ fn apply_appearance(layout: &mut ShellLayout, settings: &ShellAppearance) -> Res
         || settings.button_opacities.values().any(|value| !value.is_finite()) {
         return Err("Opacity must be finite".into());
     }
-    if settings.button_opacities.keys().any(|key| !matches!(key.as_str(),
-        "listen"|"screenshot"|"continuous"|"answer"|"chat"|"tts"|"mode"|"settings")) {
+    if settings.button_opacities.keys().any(|key| !crate::overlay_layout::ACTIONS.contains(&key.as_str())) {
         return Err("Unknown opacity element".into());
     }
     let rebuild = layout.ui_mode != settings.ui_mode;
@@ -638,7 +640,7 @@ pub fn set_answer_opacity(app: AppHandle, opacity: f64) -> Result<(), String> {
 pub fn set_shell_opacity(app:AppHandle,label:String,opacity:f64)->Result<(),String>{
     if !opacity.is_finite(){return Err("Opacity must be finite".into());}
     let value=opacity.clamp(0.05,1.0);
-    if label!="strips"&&!matches!(label.as_str(),"listen"|"screenshot"|"continuous"|"answer"|"chat"|"tts"|"mode"|"settings"){
+    if label!="strips"&&!crate::overlay_layout::ACTIONS.contains(&label.as_str()){
         return Err("Unknown opacity element".into());
     }
     update_layout(&app,|layout|{if label=="strips"{layout.strip_opacity=value;}else{layout.button_opacities.insert(label,value);}})?;
@@ -690,6 +692,12 @@ fn toggle_shell_visibility_locked<R: Runtime>(app: &AppHandle<R>) -> Result<(), 
     for (label, window) in app.webview_windows() {
         if label=="main" { continue; }
         if hide { window.hide().map_err(|e| e.to_string())?; }
+        else if label=="status" {
+            if state.status_visible.load(Ordering::SeqCst) {
+                apply_window_policy(app, &label)?;
+                window.show().map_err(|e| e.to_string())?;
+            }
+        }
         else if state.hidden_windows.lock().map_err(|e|e.to_string())?.contains(&label) || crate::screen_marks::has_marks(app, &label) {
             if is_shell_label(&label){apply_window_policy(app, &label)?;}
             window.show().map_err(|e| e.to_string())?;
@@ -776,7 +784,6 @@ pub fn rebuild_shell<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
 
     match layout.ui_mode {
         UiMode::SideStrips => {
-            // Left and right tall strips. Default width 56, ~60% height.
             let sh = STRIP_LENGTH as f64;
             mk("strip-left", "/shell/side-strip", STRIP_THICKNESS as f64, sh, 0)?;
             mk(
@@ -799,7 +806,7 @@ pub fn rebuild_shell<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
             )?;
         }
         UiMode::Buttons => {
-            // One small window per action; default in a column on the left edge.
+            // Keep legacy button positions and append the two new controls.
             let actions = [
                 ("button-listen", "listen"),
                 ("button-screenshot", "screenshot"),
@@ -809,6 +816,8 @@ pub fn rebuild_shell<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
                 ("button-tts", "tts"),
                 ("button-mode", "mode"),
                 ("button-settings", "settings"),
+                ("button-screen-text", "screen_text"),
+                ("button-screen-marks", "screen_marks"),
             ];
             for (index, (label, action)) in actions.iter().enumerate() {
                 mk(
@@ -831,9 +840,9 @@ pub fn rebuild_shell<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     }
     ensure_answer_window(app)?;
     if app.get_webview_window("status").is_none(){
-        let size=geometry::physical_extent(360.0,88.0,primary.scale);
+        let size=geometry::physical_extent(360.0,124.0,primary.scale);
         let margin=(12.0*primary.scale).round() as i32;
-        create_shell_window(app,"status","/shell/status",360.0,88.0,
+        create_shell_window(app,"status","/shell/status",360.0,124.0,
             primary.bounds.x+primary.bounds.width as i32-size.width as i32-margin,
             primary.bounds.y+primary.bounds.height as i32-size.height as i32-margin)?;
     }
@@ -884,6 +893,7 @@ pub async fn set_custom_layout(app:AppHandle,mut panels:Vec<crate::overlay_layou
 
 #[tauri::command]
 pub fn set_status_visibility(app:AppHandle,visible:bool)->Result<(),String>{
+    app.state::<ShellState>().status_visible.store(visible, Ordering::SeqCst);
     if let Some(window)=app.get_webview_window("status"){
         if visible&&!app.state::<ShellState>().hidden.load(Ordering::SeqCst){window.show()}else{window.hide()}.map_err(|e|e.to_string())?;
     }

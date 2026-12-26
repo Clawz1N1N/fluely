@@ -118,7 +118,7 @@ fn capture(
     app: AppHandle,
     owner: String,
     device_id: Option<String>,
-    segmented: bool,
+    segmented: Option<bool>,
     active: Arc<AtomicBool>,
     error: Arc<Mutex<Option<String>>>,
     ready: mpsc::SyncSender<Result<(), String>>,
@@ -216,9 +216,9 @@ fn capture(
         stream
             .play()
             .map_err(|e| format!("Start microphone: {e}"))?;
-        let recording = segmented.then(|| {
+        let recording = segmented.map(|early| {
             app.state::<crate::audio_segment::SegmentState>()
-                .microphone(&owner, core::RATE as u32)
+                .microphone(&owner, core::RATE as u32, early)
         });
         let mut resampled = Vec::new();
         let _ = ready.send(Ok(()));
@@ -239,7 +239,7 @@ fn capture(
                         let fraction = (position - index as f64) as f32;
                         let sample =
                             pending[index] + (pending[index + 1] - pending[index]) * fraction;
-                        if segmented {
+                        if recording.is_some() {
                             resampled.push(sample);
                         } else if let Some(segment) = vad.push(sample) {
                             emit_audio(&app, owner.as_str(), segment);
@@ -262,7 +262,7 @@ fn capture(
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
         }
-        if segmented {
+        if recording.is_some() {
             app.state::<crate::audio_segment::SegmentState>()
                 .stop_microphone();
         } else if let Some(segment) = vad.finish() {
@@ -288,6 +288,7 @@ pub fn start_microphone(
     state: State<'_, MicrophoneState>,
     device_id: Option<String>,
     segmented: Option<bool>,
+    early_endpoint: Option<bool>,
 ) -> Result<(), String> {
     let mut worker = state
         .worker
@@ -326,7 +327,9 @@ pub fn start_microphone(
             app,
             owner,
             device_id,
-            segmented.unwrap_or(false),
+            segmented
+                .unwrap_or(false)
+                .then_some(early_endpoint.unwrap_or(false)),
             active,
             error,
             ready_send,

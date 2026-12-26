@@ -117,7 +117,7 @@ export function LayoutEditor(){
           {(['x','y'] as const).map(axis=><Field key={axis} label={`${axis.toUpperCase()} · ${t('physical pixels')}`}><input className={control} type="number" step={1} value={panel[axis]} onChange={event=>{const value=event.target.valueAsNumber;if(Number.isInteger(value)&&value>=-2147483648&&value<=2147483647)update(panel.id,{[axis]:value});}}/></Field>)}
         </div>
         <div className="grid gap-3 @lg:grid-cols-2">
-          {([['columns','Columns',1,8],['button_size','Button size',24,96],['gap','Gap',0,32],['padding','Padding',0,24]] as const).map(([key,label,min,max])=><Field key={key} label={`${t(label)}: ${panel[key]}`}><input className="h-5 w-full min-w-0 accent-primary" type="range" min={min} max={max} step={1} value={panel[key]} onChange={event=>update(panel.id,{[key]:Number(event.target.value)})}/></Field>)}
+          {([['columns','Columns',1,10],['button_size','Button size',24,96],['gap','Gap',0,32],['padding','Padding',0,24]] as const).map(([key,label,min,max])=><Field key={key} label={`${t(label)}: ${panel[key]}`}><input className="h-5 w-full min-w-0 accent-primary" type="range" min={min} max={max} step={1} value={panel[key]} onChange={event=>update(panel.id,{[key]:Number(event.target.value)})}/></Field>)}
           <Field label={`${t('Transparency')}: ${Math.round((1-panel.opacity)*100)}%`}><input className="h-5 w-full min-w-0 accent-primary" type="range" min={0} max={95} step={1} value={Math.round((1-panel.opacity)*100)} onChange={event=>update(panel.id,{opacity:1-Number(event.target.value)/100})}/></Field>
         </div>
         <div className="space-y-2">{panel.actions.map((item,index)=><div key={item.action} className="flex flex-wrap items-center gap-2 rounded bg-muted/30 p-2">

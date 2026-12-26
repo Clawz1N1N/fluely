@@ -26,10 +26,11 @@ impl ScreenMark {
                 .id
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-            && self
-                .monitor
-                .parse::<u32>()
-                .is_ok_and(|id| id.to_string() == self.monitor)
+            && (self.monitor == "primary"
+                || self
+                    .monitor
+                    .parse::<u32>()
+                    .is_ok_and(|id| id.to_string() == self.monitor))
             && self.width > 0
             && self.height > 0
             && self.x.saturating_add(self.width) <= 1000
@@ -52,14 +53,37 @@ impl ScreenMark {
     }
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+pub struct ScreenHud {
+    main: String,
+    side: String,
+}
+
 #[derive(Default)]
-pub struct ScreenMarksState(Mutex<HashMap<String, Vec<ScreenMark>>>);
+pub struct ScreenMarksState {
+    marks: Mutex<HashMap<String, Vec<ScreenMark>>>,
+    hud: Mutex<Option<(String, ScreenHud)>>,
+    updates: tokio::sync::Mutex<()>,
+}
+
+impl ScreenMarksState {
+    fn hud_label(&self) -> Option<String> {
+        self.hud
+            .lock()
+            .ok()?
+            .as_ref()
+            .map(|(label, _)| label.clone())
+    }
+}
 
 pub fn has_marks<R: Runtime>(app: &AppHandle<R>, label: &str) -> bool {
-    label.starts_with("screen-marks-")
-        && app
-            .state::<ScreenMarksState>()
-            .0
+    if !label.starts_with("screen-marks-") {
+        return false;
+    }
+    let state = app.state::<ScreenMarksState>();
+    state.hud_label().as_deref() == Some(label)
+        || state
+            .marks
             .lock()
             .is_ok_and(|marks| marks.contains_key(label))
 }
@@ -71,12 +95,88 @@ pub fn get_screen_marks(app: AppHandle, window: WebviewWindow) -> Result<Vec<Scr
     }
     Ok(app
         .state::<ScreenMarksState>()
-        .0
+        .marks
         .lock()
         .map_err(|e| e.to_string())?
         .get(window.label())
         .cloned()
         .unwrap_or_default())
+}
+
+#[tauri::command]
+pub fn get_screen_hud(app: AppHandle, window: WebviewWindow) -> Result<Option<ScreenHud>, String> {
+    let state = app.state::<ScreenMarksState>();
+    let current = state.hud.lock().map_err(|e| e.to_string())?;
+    Ok(current
+        .as_ref()
+        .filter(|(label, _)| label == window.label())
+        .map(|(_, hud)| hud.clone()))
+}
+
+async fn displays() -> Result<Vec<Display>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        xcap::Monitor::all()
+            .map(|mut monitors| {
+                monitors.sort_by_key(|monitor| !monitor.is_primary());
+                monitors
+                    .into_iter()
+                    .map(|monitor| {
+                        (
+                            format!("screen-marks-{}", monitor.id()),
+                            (monitor.x(), monitor.y(), monitor.width(), monitor.height()),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+pub async fn set_screen_hud(
+    app: AppHandle,
+    window: WebviewWindow,
+    hud: Option<ScreenHud>,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Only the Fluely service can update on-screen answers".into());
+    }
+    let state = app.state::<ScreenMarksState>();
+    let _serial = state.updates.lock().await;
+    let previous = state.hud_label();
+    if hud.is_some() {
+        crate::sleep::ensure_awake(&app)?;
+    }
+    // The first token creates the overlay. Later deltas reuse its WebView and geometry.
+    let label = if let Some(label) = previous
+        .as_ref()
+        .filter(|id| app.get_webview_window(id).is_some())
+    {
+        label.clone()
+    } else if hud.is_some() {
+        let displays = displays().await?;
+        let label = displays.first().ok_or("No primary display")?.0.clone();
+        let mut grouped = state.marks.lock().map_err(|e| e.to_string())?.clone();
+        grouped.entry(label.clone()).or_default();
+        dispatch(&app, grouped, displays).await?;
+        label
+    } else {
+        return Ok(());
+    };
+    if hud.is_some() {
+        crate::sleep::ensure_awake(&app)?;
+    }
+    *state.hud.lock().map_err(|e| e.to_string())? = hud.clone().map(|h| (label.clone(), h));
+    app.emit_to(label.as_str(), "fluely-screen-hud", &hud)
+        .map_err(|e| e.to_string())?;
+    if hud.is_none() && !has_marks(&app, &label) {
+        if let Some(overlay) = app.get_webview_window(&label) {
+            overlay.destroy().map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -91,40 +191,39 @@ pub async fn set_screen_marks(
     if marks.len() > 32 || marks.iter().any(|mark| !mark.valid()) {
         return Err("Invalid screen annotations".into());
     }
+    let state = app.state::<ScreenMarksState>();
+    let _serial = state.updates.lock().await;
     if !marks.is_empty() {
         crate::sleep::ensure_awake(&app)?;
     }
     let displays = if marks.is_empty() {
         Vec::new()
     } else {
-        tauri::async_runtime::spawn_blocking(|| {
-            xcap::Monitor::all()
-                .map(|monitors| {
-                    monitors
-                        .into_iter()
-                        .map(|monitor| {
-                            (
-                                format!("screen-marks-{}", monitor.id()),
-                                (monitor.x(), monitor.y(), monitor.width(), monitor.height()),
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                })
-                .map_err(|err| err.to_string())
-        })
-        .await
-        .map_err(|err| err.to_string())??
+        displays().await?
     };
+    let primary = displays.first().map(|d| d.0.as_str()).unwrap_or_default();
     let grouped = marks.into_iter().fold(
         HashMap::<String, Vec<ScreenMark>>::new(),
         |mut by_monitor, mark| {
             by_monitor
-                .entry(format!("screen-marks-{}", mark.monitor))
+                .entry(if mark.monitor == "primary" {
+                    primary.to_owned()
+                } else {
+                    format!("screen-marks-{}", mark.monitor)
+                })
                 .or_default()
                 .push(mark);
             by_monitor
         },
     );
+    dispatch(&app, grouped, displays).await
+}
+
+async fn dispatch(
+    app: &AppHandle,
+    grouped: HashMap<String, Vec<ScreenMark>>,
+    displays: Vec<Display>,
+) -> Result<(), String> {
     let (done, receive) = tokio::sync::oneshot::channel();
     let handle = app.clone();
     app.run_on_main_thread(move || {
@@ -146,10 +245,24 @@ fn present(
     }
     grouped.retain(|label, _| displays.iter().any(|(display, _)| display == label));
     let state = app.state::<ScreenMarksState>();
-    *state.0.lock().map_err(|err| err.to_string())? = grouped.clone();
+    *state.marks.lock().map_err(|err| err.to_string())? = grouped
+        .iter()
+        .filter(|(_, marks)| !marks.is_empty())
+        .map(|(label, marks)| (label.clone(), marks.clone()))
+        .collect();
+    let hud = state.hud_label();
     for (label, window) in app.webview_windows() {
         if label.starts_with("screen-marks-") && !grouped.contains_key(&label) {
-            window.destroy().map_err(|err| err.to_string())?;
+            if hud.as_ref() == Some(&label) {
+                app.emit_to(
+                    label.as_str(),
+                    "fluely-screen-marks",
+                    Vec::<ScreenMark>::new(),
+                )
+                .map_err(|e| e.to_string())?;
+            } else {
+                window.destroy().map_err(|err| err.to_string())?;
+            }
         }
     }
     for (label, (x, y, width, height)) in displays {

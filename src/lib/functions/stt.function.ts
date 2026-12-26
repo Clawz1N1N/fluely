@@ -4,6 +4,7 @@ import {
   blobToBase64,
 } from "./common.function";
 import { providerFetch, ProviderHttpError } from "../overlay/network";
+import { shortWhisperClip } from "../overlay/local-engine-client";
 
 import { TYPE_PROVIDER } from "@/types";
 import curl2Json from "@bany/curl-to-json";
@@ -97,10 +98,7 @@ export async function fetchSTT(params: STTParams): Promise<string> {
       provider.curl.includes("-F ") || provider.curl.includes("--form");
     if (isForm) {
       const form = new FormData();
-      const freshBlob = new Blob([await audio.arrayBuffer()], {
-        type: audio.type,
-      });
-      form.append("file", freshBlob, "audio.wav");
+      form.append("file", audio, "audio.wav");
       const headerKeys = Object.keys(headers).map((k) =>
         k.toUpperCase().replace(/[-_]/g, "")
       );
@@ -141,6 +139,10 @@ export async function fetchSTT(params: STTParams): Promise<string> {
             continue;
           form.append(key.toLowerCase(), val as string | Blob);
         }
+      }
+      if (provider.id === "fluely-local-stt" && /^http:\/\/127\.0\.0\.1:\d+\/inference$/.test(url)
+          && !form.has("audio_ctx") && await shortWhisperClip(audio)) {
+        form.append("audio_ctx", "640");
       }
       delete finalHeaders["Content-Type"];
       body = form;

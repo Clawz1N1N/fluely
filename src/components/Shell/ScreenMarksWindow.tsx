@@ -1,28 +1,57 @@
-import {useEffect, useState} from 'react';
+import {memo,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {getCurrentWindow} from '@tauri-apps/api/window';
 import {Markdown} from '@/components/Markdown';
-import type {ScreenMark} from '@/lib/overlay/screen-marks';
+import {captionPlacement,type ScreenMark} from '@/lib/overlay/screen-marks';
+import './screen-hud.css';
+
+type Hud={main:string;side:string};
+
+function useOverlayValue<T>(eventName:string,command:string,initial:T) {
+  const [value,setValue]=useState(initial);
+  useEffect(()=>{
+    let disposed=false,received=false;
+    let unlisten:(()=>void)|undefined;
+    void getCurrentWindow().listen<T>(eventName,event=>{
+      received=true;
+      if(!disposed)setValue(event.payload);
+    }).then(async stop=>{
+      if(disposed){stop();return;}
+      unlisten=stop;
+      const saved=await invoke<T>(command);
+      if(!disposed&&!received)setValue(saved);
+    }).catch(console.error);
+    return ()=>{disposed=true;unlisten?.();};
+  },[eventName,command]);
+  return value;
+}
 
 export function ScreenMarksWindow() {
-  const [marks, setMarks] = useState<ScreenMark[]>([]);
-  useEffect(() => {
-    let disposed = false;
-    let received = false;
-    let unlisten: (() => void) | undefined;
-    void getCurrentWindow().listen<ScreenMark[]>('fluely-screen-marks', event => {
-      received = true;
-      if (!disposed) setMarks(event.payload);
-    }).then(async stop => {
-      if (disposed) { stop(); return; }
-      unlisten = stop;
-      const saved = await invoke<ScreenMark[]>('get_screen_marks');
-      if (!disposed && !received) setMarks(saved);
-    }).catch(console.error);
-    return () => { disposed = true; unlisten?.(); };
-  }, []);
-
+  const marks=useOverlayValue<ScreenMark[]>('fluely-screen-marks','get_screen_marks',[]);
+  const hud=useOverlayValue<Hud|null>('fluely-screen-hud','get_screen_hud',null);
+  const placement=useMemo(()=>captionPlacement(marks),[marks]);
+  const text=[...new Set([hud?.main,hud?.side].filter(Boolean))].join('\n\n');
+  const pane=useRef<HTMLDivElement>(null);
+  useLayoutEffect(()=>{
+    const node=pane.current;
+    if(!node||!node.firstElementChild)return;
+    const follow=()=>{node.scrollTop=node.scrollHeight;};
+    follow();
+    const observer=new ResizeObserver(follow);
+    observer.observe(node.firstElementChild);
+    return ()=>observer.disconnect();
+  },[text,placement]);
+  const {left,top,width,height,clip}=placement;
   return <div aria-hidden className="pointer-events-none fixed inset-0 overflow-hidden select-none">
+    <Drawings marks={marks} clip={!!text&&clip}/>
+    {text&&<div ref={pane} className="screen-caption absolute overflow-hidden" style={{
+      left:left/10+'%',top:top/10+'%',width:width/10+'%',height:height/10+'%',
+    }}><div><Markdown passive>{text}</Markdown></div></div>}
+  </div>;
+}
+
+const Drawings=memo(function Drawings({marks,clip}:{marks:ScreenMark[];clip:boolean}){
+  return <div className="absolute inset-0" style={{clipPath:clip?'polygon(evenodd,0% 0%,100% 0%,100% 100%,0% 100%,0% 0%,9% 55%,91% 55%,91% 76%,9% 76%,9% 55%)':undefined}}>
     {marks.map(mark => <div key={mark.id} className="absolute" style={{
       left: mark.x / 10 + '%', top: mark.y / 10 + '%',
       width: mark.width / 10 + '%', height: mark.height / 10 + '%',
@@ -37,4 +66,4 @@ export function ScreenMarksWindow() {
             </svg>}
     </div>)}
   </div>;
-}
+});

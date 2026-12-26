@@ -31,6 +31,8 @@ This is an independent fork of [Pluely](https://github.com/iamsrikanthnani/pluel
 | **Work beside your apps** | The passive answer overlay is transparent and passes clicks through. Switch into interaction mode to type, move, or resize it. |
 | **Build your own controls** | Choose side strips, top/bottom strips, separate buttons, or a custom layout. Group, detach, reorder, enable, and position controls across monitors. Adjust size, spacing, columns, and opacity. |
 | **Talk and listen** | Native microphone and system-audio capture feed your chosen speech recognizer. Replies can use system, cloud, or separately configured Piper voices. |
+| **Send selected inputs together** | The chat and desktop status share a countdown. Send the selected audio transcripts and changed screen together every five seconds, or use **After speech** for earlier responses. |
+| **Read answers on screen** | Turn on captions to read the newest reply without opening chat. The independent drawing control lets the model place worked steps, formulas, graphs and annotations. [Desktop controls](docs/release-0.2.6.md) |
 | **Understand the screen** | Send changed screenshots through a visual model, or try the experimental pixel-to-text method. Text-only reasoning models can receive scene descriptions. |
 | **Choose models without writing cURL** | Add a service and API key, fetch its models, and select them in a searchable checkbox dialog. Configure multiple accounts, capabilities, context/output limits, rank, and quotas. |
 | **Keep complete conversations** | New sessions start empty. Reopen and rename earlier sessions with questions, replies, audio/transcripts, screenshots/vision notes, files and timestamps. |

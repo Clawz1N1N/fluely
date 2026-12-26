@@ -97,6 +97,7 @@ pub struct ContinuousState {
     capture: Mutex<()>,
     previous: Mutex<HashMap<u32, FrameSamples>>,
     pending: Mutex<BatchQueue<Frame, TranscriptSegment>>,
+    tick: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
 }
 
 impl Default for ContinuousState {
@@ -109,6 +110,7 @@ impl Default for ContinuousState {
             capture: Mutex::new(()),
             previous: Mutex::new(HashMap::new()),
             pending: Mutex::new(BatchQueue::default()),
+            tick: Mutex::new(None),
         }
     }
 }
@@ -368,12 +370,13 @@ pub fn continuous_add_transcript(
 }
 
 /// Counted STT barrier: each started transcription pairs true with one false.
-/// Releasing the barrier queues only; callers explicitly flush after ingestion.
+/// Releasing resumes only an already due batch or a queued explicit question.
 #[tauri::command]
 pub fn continuous_set_audio_pending(app: AppHandle, pending: bool) -> Result<(), String> {
     let state = app.state::<ContinuousState>();
-    let result = lock(&state.pending)?.audio(pending);
-    result
+    lock(&state.pending)?.audio(pending)?;
+    if !pending { try_send_batch_inner(&app, false)?; }
+    Ok(())
 }
 
 #[tauri::command]
@@ -423,7 +426,8 @@ pub fn send_audio_context(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn flush_continuous(app: AppHandle) -> Result<(), String> {
+pub fn flush_continuous(app: AppHandle, combined: Option<bool>) -> Result<(), String> {
+    if combined == Some(true) { return try_send_batch(&app); }
     let settings = get_capture_settings(app.clone())?;
     let state = app.state::<ContinuousState>();
     // A segmented recording already waited one interval before STT. Never
@@ -443,7 +447,7 @@ fn report_loop_error(app: &AppHandle, error: &str) {
 }
 
 #[tauri::command]
-pub fn start_continuous(app: AppHandle) -> Result<(), String> {
+pub fn start_continuous(app: AppHandle, coordinated: Option<bool>) -> Result<(), String> {
     get_capture_settings(app.clone())?;
     let state = app.state::<ContinuousState>();
     let _lifecycle = lock(&state.lifecycle)?;
@@ -451,6 +455,7 @@ pub fn start_continuous(app: AppHandle) -> Result<(), String> {
     let Some(token) = state.run.start() else {
         return Ok(());
     };
+    if coordinated == Some(true) { return Ok(()); }
     let app2 = app.clone();
     if let Err(error) = std::thread::Builder::new()
         .name("continuous-capture".into())
@@ -497,6 +502,34 @@ pub fn start_continuous(app: AppHandle) -> Result<(), String> {
     {
         state.run.stop();
         return Err(format!("Start capture thread: {error}"));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn stage_screen_frame(app: AppHandle, window: tauri::WebviewWindow, force: bool) -> Result<(), String> {
+    if window.label() != "main" { return Err("Only the Fluely service can stage a screen frame".into()); }
+    let Some(token) = app.state::<ContinuousState>().run.active_token() else { return Ok(()); };
+    tauri::async_runtime::spawn_blocking(move || capture_frames(&app, force, Some(token)))
+        .await.map_err(|e|e.to_string())?
+}
+
+/// Hidden webviews may throttle JS timers. One cancellable native wakeup
+/// serves all enabled sources and carries the exact deadline shown by both views.
+#[tauri::command]
+pub fn schedule_capture_tick(app: AppHandle, window: tauri::WebviewWindow, deadline: Option<u64>) -> Result<(), String> {
+    if window.label() != "main" { return Err("Only the Fluely service can schedule capture".into()); }
+    let state = app.state::<ContinuousState>();
+    let mut tick = lock(&state.tick)?;
+    if let Some(old) = tick.take() { old.abort(); }
+    if let Some(at) = deadline {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .map_err(|e|e.to_string())?.as_millis() as u64;
+        let delay = Duration::from_millis(at.saturating_sub(now).min(3_600_000));
+        *tick = Some(tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(delay).await;
+            let _ = window.emit("capture-tick", at);
+        }));
     }
     Ok(())
 }
@@ -561,7 +594,7 @@ fn try_send_batch_inner(app: &AppHandle, include_automatic: bool) -> Result<(), 
 pub fn continuous_request_done(app: AppHandle, request_id: u64) -> Result<(), String> {
     let state = app.state::<ContinuousState>();
     lock(&state.pending)?.acknowledge(request_id)?;
-    flush_continuous(app)
+    try_send_batch_inner(&app, false)
 }
 
 #[cfg(test)]

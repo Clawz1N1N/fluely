@@ -30,6 +30,8 @@
   cursor: move;
 }
 .chat-header strong { margin-right: 4px; }
+.chat-shell [role=timer] { padding-block: 3px; }
+.chat-shell [data-chat-panels] section { overflow-anchor: none; }
 .chat-shortcut {
   font-size: 10px;
   color: var(--chat-muted);
@@ -200,6 +202,9 @@
   .chat-selector { gap: 3px; padding-inline: 3px; }
 }
 @media (max-width: 430px) {
+  .chat-header { flex-wrap: wrap; }
+  .chat-header #rate-limit-status { order: 1; flex-basis: 100%; }
+  .chat-header > div { margin-left: auto; }
   .chat-channels { grid-template-columns: 1fr 1fr; }
   .chat-channel:last-child { grid-column: 1 / -1; grid-template-columns: auto 1fr auto; grid-template-rows: auto; }
   .chat-channel:last-child .chat-transcript { min-height: auto; align-self: center; }

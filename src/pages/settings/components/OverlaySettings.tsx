@@ -104,7 +104,7 @@ export function CaptureSettings() {
         }}>
           <fieldset disabled={busy} className="min-w-0 space-y-5">
             <div className="grid items-end gap-4 @lg:grid-cols-2">
-              <Field label={t("Screenshot capture mode")}>
+              <Field label={t("Send mode")}>
                 <select className={fieldStyle} value={settings.mode}
                   onChange={event => change({ mode: event.target.value as Capture["mode"] })}>
                   <option value="manual">{t("Manual")}</option>
@@ -132,7 +132,7 @@ export function CaptureSettings() {
                   onChange={event => change({ monitor: event.target.value })} />
               </Field>}
             </div>
-            <p className="text-sm text-muted-foreground">{t("Default is 5 seconds. The interval applies to active screen and audio sources. Audio is split at 30 seconds. Silence and unchanged screens are skipped. Tap a recording in chat to send it early.")}</p>
+            <p className="text-sm text-muted-foreground">{t("Selected inputs travel together every 5 seconds by default. After speech sends at the first pause or the maximum wait below. Tap any active source to send the batch early.")}</p>
             <div className="grid gap-3 @lg:grid-cols-2">
               <Toggle label={t("Microphone")} checked={settings.microphone} onChange={microphone => change({ microphone })} />
               <Toggle label={t("System sound")} checked={settings.system_audio} onChange={system_audio => change({ system_audio })} />

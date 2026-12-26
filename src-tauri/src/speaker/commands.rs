@@ -1,4 +1,5 @@
 // Pluely AI Speech Detection, and capture system audio (speaker output) as a stream of f32 samples.
+use crate::audio_segment::metrics as calculate_audio_metrics;
 use crate::speaker::{AudioDevice, SpeakerInput};
 use anyhow::Result;
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
@@ -51,6 +52,7 @@ pub async fn start_system_audio_capture(
     vad_config: Option<VadConfig>,
     device_id: Option<String>,
     segmented: Option<bool>,
+    early_endpoint: Option<bool>,
 ) -> Result<(), String> {
     let state = app.state::<crate::AudioState>();
 
@@ -103,8 +105,12 @@ pub async fn start_system_audio_capture(
         .clone();
 
     let recording = segmented.unwrap_or(false).then(|| {
-        app.state::<crate::audio_segment::SegmentState>()
-            .playback(window.label(), sr, &vad_config)
+        app.state::<crate::audio_segment::SegmentState>().playback(
+            window.label(),
+            sr,
+            &vad_config,
+            early_endpoint.unwrap_or(false),
+        )
     });
 
     // Mark as capturing BEFORE spawning task
@@ -124,10 +130,10 @@ pub async fn start_system_audio_capture(
             let mut meter = crate::audio_levels::Meter::new();
             loop {
                 match tokio::time::timeout(Duration::from_millis(50), chunks.next()).await {
-                    Ok(Some(samples)) => {
+                    Ok(Some(mut samples)) => {
                         meter.update(&app_clone, "[system]", &samples);
-                        let gated = apply_noise_gate(&samples, vad_config.noise_gate_threshold);
-                        recording.push(&app_clone, &gated);
+                        gate_in_place(&mut samples, vad_config.noise_gate_threshold);
+                        recording.push(&app_clone, &samples);
                     }
                     Ok(None) => break,
                     Err(_) => recording.push(&app_clone, &[]),
@@ -387,34 +393,18 @@ async fn run_continuous_capture(
 
 // Apply noise gate
 fn apply_noise_gate(samples: &[f32], threshold: f32) -> Vec<f32> {
-    const KNEE_RATIO: f32 = 3.0; // Compression ratio for soft knee
-
-    samples
-        .iter()
-        .map(|&s| {
-            let abs = s.abs();
-            if abs < threshold {
-                s * (abs / threshold).powf(1.0 / KNEE_RATIO)
-            } else {
-                s
-            }
-        })
-        .collect()
+    let mut gated = samples.to_vec();
+    gate_in_place(&mut gated, threshold);
+    gated
 }
 
-// Calculate RMS and peak (optimized)
-pub(crate) fn calculate_audio_metrics(chunk: &[f32]) -> (f32, f32) {
-    let mut sumsq = 0.0f32;
-    let mut peak = 0.0f32;
-
-    for &v in chunk {
-        let a = v.abs();
-        peak = peak.max(a);
-        sumsq += v * v;
+fn gate_in_place(samples: &mut [f32], threshold: f32) {
+    for s in samples {
+        let abs = s.abs();
+        if abs > 0.0 && abs < threshold {
+            *s *= (abs / threshold).powf(1.0 / 3.0);
+        }
     }
-
-    let rms = (sumsq / chunk.len() as f32).sqrt();
-    (rms, peak)
 }
 
 pub(crate) fn normalize_audio_level(samples: &[f32], target_rms: f32) -> Vec<f32> {
@@ -460,7 +450,7 @@ pub(crate) fn samples_to_wav_b64(sample_rate: u32, mono_f32: &[f32]) -> Result<S
         return Err("Empty audio buffer".to_string());
     }
 
-    let mut cursor = Cursor::new(Vec::new());
+    let mut cursor = Cursor::new(Vec::with_capacity(44 + 2 * mono_f32.len()));
     let spec = WavSpec {
         channels: 1,
         sample_rate,
@@ -487,7 +477,8 @@ pub(crate) fn samples_to_wav_b64(sample_rate: u32, mono_f32: &[f32]) -> Result<S
 #[tauri::command]
 pub async fn stop_system_audio_capture(app: AppHandle) -> Result<(), String> {
     let state = app.state::<crate::AudioState>();
-    app.state::<crate::audio_segment::SegmentState>().stop_playback();
+    app.state::<crate::audio_segment::SegmentState>()
+        .stop_playback();
 
     // Abort task in separate scope (Send trait fix)
     {

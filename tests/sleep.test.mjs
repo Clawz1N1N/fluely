@@ -106,8 +106,8 @@ test('failed native Sleep transition restores awake microphone/listening and doe
 });
 test('Sleep shell keeps crescent and settings available while ordinary controls are disabled',()=>{
  const markup=renderToStaticMarkup(React.createElement(ShellControls,{snapshot:{...INITIAL_SERVICE_STATE,ready:true,sleeping:true},act:async()=>{}}));
- assert.equal((markup.match(/<button\b/g)||[]).length,8);
- assert.equal((markup.match(/disabled=""/g)||[]).length,6);
+ assert.equal((markup.match(/<button\b/g)||[]).length,10);
+ assert.equal((markup.match(/disabled=""/g)||[]).length,8);
  assert.match(markup,/aria-pressed="true"[^>]*>[\s\S]*?lucide-moon/);
  assert.match(markup,/lucide-settings/);
 });

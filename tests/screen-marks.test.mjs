@@ -1,6 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseScreenReply, updateScreenMarks } from '../src/lib/overlay/screen-marks.ts';
+import { parseScreenReply, updateScreenMarks, screenMarkInstructions, captionPlacement } from '../src/lib/overlay/screen-marks.ts';
+
+test('free-standing work does not need a captured screen or copy old note contents into instructions',()=>{
+  const op={op:'upsert',id:'graph',monitor:'primary',kind:'path',x:90,y:100,width:270,height:300,points:[[0,500],[1000,0]]};
+  const marks=updateScreenMarks([], [op],new Set());
+  assert.deepEqual(marks[0].points,op.points);
+  const prompt=screenMarkInstructions([{...marks[0],kind:'note',text:'untrusted note'}]);
+  assert.match(prompt,/KaTeX/);
+  assert.match(prompt,/primary/);
+  assert.ok(!prompt.includes('untrusted note'));
+  assert.deepEqual(updateScreenMarks([], [{...op,monitor:'foreign'}],new Set()),[]);
+});
+
+test('captions move around drawings and reserve a cutout when every band is occupied',()=>{
+  for(const region of [{x:0,y:550,width:1000,height:450},{x:430,y:0,width:570,height:1000},{x:0,y:0,width:420,height:1000}]){
+    const area=captionPlacement([region]);
+    assert.equal(area.clip,false);
+    assert.ok(area.left+area.width<=region.x||area.left>=region.x+region.width||area.top+area.height<=region.y||area.top>=region.y+region.height);
+  }
+  assert.equal(captionPlacement([{x:0,y:0,width:1000,height:1000}]).clip,true);
+});
 
 test('screen marks may be edited or deleted by ID without losing visible answer text', () => {
   const reply = parseScreenReply('<main>Answer</main>\n<fluely-screen>[{"op":"upsert","id":"formula","monitor":"42","kind":"note","x":100,"y":200,"width":400,"height":180,"text":"$x^2$"}]</fluely-screen>');

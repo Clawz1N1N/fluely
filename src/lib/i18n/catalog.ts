@@ -5,6 +5,18 @@ export const catalog: Record<string, Translations> = Object.create(null);
 
 // English and Ukrainian sources are aliases so older UI components share one catalog.
 const rows = String.raw`
+Send selected sources now|Надіслати вибрані джерела зараз|Отправить выбранные источники сейчас
+Send mode|Режим надсилання|Режим отправки
+Selected inputs travel together every 5 seconds by default. After speech sends at the first pause or the maximum wait below. Tap any active source to send the batch early.|Типово вибрані джерела надсилаються разом кожні 5 секунд. Режим «Після мовлення» надсилає запит після паузи або коли спливає вказаний нижче час очікування. Натисніть на статус активного джерела, щоб надіслати все раніше.|По умолчанию выбранные источники отправляются вместе каждые 5 секунд. Режим «После речи» отправляет запрос после паузы или по истечении указанного ниже времени ожидания. Нажмите на статус активного источника для досрочной отправки.
+Next send in {seconds} s|Надсилання за {seconds} с|Отправка через {seconds} с
+Preparing batch…|Підготовка запиту…|Подготовка запроса…
+On-screen answers|Відповіді на екрані|Ответы на экране
+Draw on screen|Малювати на екрані|Рисовать на экране
+Mute narration|Вимкнути озвучення|Выключить озвучивание
+Enable narration|Увімкнути озвучення|Включить озвучивание
+Remaining|Залишилося|Осталось
+Resets at {time}|Оновлення {time}|Обновление {time}
+Quota unavailable|Дані про ліміти недоступні|Данные о лимитах недоступны
 Speech recognition is falling behind. Increase the send interval.|Розпізнавання мовлення не встигає за записом. Збільште інтервал надсилання.|Распознавание речи не успевает за записью. Увеличьте интервал отправки.
 Choose a speech recognition model first.|Спочатку виберіть модель розпізнавання мовлення.|Сначала выберите модель распознавания речи.
 Default is 5 seconds. The interval applies to active screen and audio sources. Audio is split at 30 seconds. Silence and unchanged screens are skipped. Tap a recording in chat to send it early.|Типово кожні 5 секунд. Інтервал діє для активних джерел звуку та екрана. Запис ділиться на фрагменти до 30 секунд. Тиша й незмінний екран пропускаються. Натисніть на запис у чаті, щоб надіслати його раніше.|По умолчанию каждые 5 секунд. Интервал действует для активных источников звука и экрана. Запись делится на фрагменты до 30 секунд. Тишина и неизменившийся экран пропускаются. Нажмите на запись в чате для досрочной отправки.

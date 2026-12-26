@@ -55,8 +55,8 @@ function streams(changes){
 }
 test('each audio channel has its own send state, and image-incompatible models disable both screen actions',()=>{
   const html=streams({micActive:true,systemActive:true,systemTranscribing:true});
-  assert.match(html,/Send microphone transcript now · Text is being recorded/);
-  assert.match(html,/Send system transcript now · Text is being transcribed/);
+  assert.match(html,/Microphone · Send selected sources now · Text is being recorded/);
+  assert.match(html,/System audio · Send selected sources now · Text is being transcribed/);
   const screen=html.match(/<section[^>]+aria-label="Screen">[\s\S]*?<\/section>/)?.[0]??'';
   assert.match(screen,/This model does not support images/);
   assert.equal(screen.match(/disabled=""/g)?.length,2);
@@ -66,8 +66,8 @@ test('muted audio channels cannot send, but a supported screen can send once whi
   const html=streams({screenSupported:true});
   assert.match(html,/mic-off/);
   assert.match(html,/volume-x/);
-  assert.match(html,/aria-label="Send microphone transcript now · Off" disabled=""/);
-  assert.match(html,/aria-label="Send system transcript now · Off" disabled=""/);
+  assert.match(html,/aria-label="Microphone · Send selected sources now · Off" disabled=""/);
+  assert.match(html,/aria-label="System audio · Send selected sources now · Off" disabled=""/);
   const screen=html.match(/<section[^>]+aria-label="Screen">[\s\S]*?<\/section>/)?.[0]??'';
   assert.doesNotMatch(screen,/disabled=""/);
   assert.match(screen,/Send screenshot now/);

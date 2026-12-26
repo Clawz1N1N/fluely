@@ -1,6 +1,6 @@
 import {ArrowUpRight, Camera, CheckCheck, LoaderCircle, MessageCircle, Mic, MicOff, Monitor, MonitorOff, Volume2, VolumeX} from 'lucide-react';
 import type {ServiceSnapshot, ShellAction} from '@/lib/overlay/contracts';
-import {memo,useEffect,useRef,useState,useMemo} from 'react';
+import {memo,useEffect,useLayoutEffect,useRef,useState,useMemo} from 'react';
 import {Markdown} from '@/components/Markdown';
 import {t,useI18n} from '@/lib/i18n';
 import {conversationEntries,transcriptEntries,type ConversationEntry} from './chat-presentation';
@@ -14,18 +14,20 @@ export const ChatPanels=memo(function ChatPanels({snapshot}:{snapshot:ServiceSna
   const {language}=useI18n();
   const conversation=conversationEntries(snapshot);
   const conversationRef=useRef<HTMLElement>(null);
-  const following=useRef(true);
-  useEffect(()=>{following.current=true;},[snapshot.session?.id,snapshot.sessionRevision]);
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     const pane=conversationRef.current;
-    if(following.current && pane)pane.scrollTop=pane.scrollHeight;
-  },[conversation.length,snapshot.main,snapshot.side,snapshot.speak,snapshot.session?.id,snapshot.sessionRevision]);
+    if(!pane)return;
+    const follow=()=>{pane.scrollTop=pane.scrollHeight;};
+    follow();
+    const observer=new ResizeObserver(follow);
+    observer.observe(pane);
+    if(pane.firstElementChild)observer.observe(pane.firstElementChild);
+    return ()=>observer.disconnect();
+  },[conversation.length,conversation[conversation.length-1]?.id,snapshot.main,snapshot.side,snapshot.speak,snapshot.session?.id,snapshot.sessionRevision]);
   const time=useMemo(()=>new Intl.DateTimeFormat(language,{hour:'2-digit',minute:'2-digit'}),[language]);
   return <div className="flex min-h-20 flex-1" data-chat-panels>
-    <section ref={conversationRef} onScroll={event=>{
-      const node=event.currentTarget;
-      following.current=node.scrollHeight-node.scrollTop-node.clientHeight<40;
-    }} aria-label={t('Conversation')} className="min-w-0 flex-1 overflow-auto px-4 py-2">
+    <section ref={conversationRef} aria-label={t('Conversation')} className="min-w-0 flex-1 overflow-auto px-4 py-2">
+      <div className="min-h-full">
       {!conversation.length&&<div className="flex h-full flex-col items-center justify-center gap-2 text-center text-xs text-white/60">
         <MessageCircle size={20} className="text-teal-200/80"/>{t('Your questions and answers will appear here.')}
       </div>}
@@ -39,6 +41,7 @@ export const ChatPanels=memo(function ChatPanels({snapshot}:{snapshot:ServiceSna
           <ConversationText entry={entry} isStreaming={snapshot.busy&&entry.id==='live-answer'}/>
         </article>;
       })}
+      </div>
     </section>
   </div>;
 });
@@ -73,16 +76,14 @@ function TranscriptStream({snapshot,channel,act,canSend,canRecord,interactive,le
   const label=t(mic?'Microphone':'System audio');
   const entries=useMemo(()=>transcriptEntries(snapshot.session).filter(event=>event.channel===channel||event.channel==='['+channel+']'),[snapshot.session,channel]);
   const pane=useRef<HTMLDivElement>(null);
-  const follow=useRef(true);
-  useEffect(()=>{follow.current=true;},[snapshot.session?.id,snapshot.sessionRevision]);
-  useEffect(()=>{
-    if(follow.current&&pane.current)pane.current.scrollTop=pane.current.scrollHeight;
+  useLayoutEffect(()=>{
+    if(pane.current)pane.current.scrollTop=pane.current.scrollHeight;
   },[entries.length,entries[entries.length-1]?.id,snapshot.sessionRevision]);
   const formatTime=useMemo(()=>new Intl.DateTimeFormat(language,{hour:'2-digit',minute:'2-digit',second:'2-digit'}),[language]);
   const active=mic?snapshot.micActive:snapshot.systemActive;
   const transcribing=mic?snapshot.micTranscribing:snapshot.systemTranscribing;
   const Icon=mic?(active?Mic:MicOff):(active?Volume2:VolumeX);
-  const sendLabel=t(mic?'Send microphone transcript now':'Send system transcript now');
+  const sendLabel=t('Send selected sources now');
   const state=t(!active?'Off':transcribing?'Text is being transcribed':'Text is being recorded');
   const action=mic?'send_mic':'send_system';
   return <section className="chat-channel" aria-label={label}>
@@ -92,17 +93,14 @@ function TranscriptStream({snapshot,channel,act,canSend,canRecord,interactive,le
       <Icon size={15}/><span className="truncate">{label}</span>
       {active&&<AudioMeters {...(mic?{microphone:levels?.microphone}:{system:levels?.system})}/>}
     </button>
-    <div ref={pane} className="chat-transcript" onScroll={event=>{
-      const node=event.currentTarget;
-      follow.current=node.scrollHeight-node.clientHeight-node.scrollTop<20;
-    }}>
+    <div ref={pane} className="chat-transcript">
       {!entries.length&&<p className="text-white/55">{t('Recognized speech will appear here.')}</p>}
       {entries.map(event=><p key={event.id} className="mb-1 whitespace-pre-wrap break-words">
         <span className="mr-1 text-[10px] text-white/55">{Number.isFinite(event.timestamp)?formatTime.format(event.timestamp):''}{event.speaker?' · '+event.speaker:''}</span>{event.text}
       </p>)}
     </div>
     <button type="button" className="chat-send-context" title={[sendLabel,shortcuts?.[action]].filter(Boolean).join(' · ')}
-      aria-label={sendLabel+' · '+state} disabled={!interactive||!canSend||!active}
+      aria-label={label+' · '+sendLabel+' · '+state} disabled={!interactive||!canSend||!active}
       onClick={()=>void act?.(action)}>
       {active&&(transcribing?<LoaderCircle size={12} className="animate-spin"/>:<span className="size-1.5 rounded-full bg-rose-400"/>)}
       {state}{active&&<ArrowUpRight size={13}/>}
@@ -129,7 +127,7 @@ export function TranscriptStreams(props:CaptureControls) {
         {!supported?message:active?t('Every {seconds} s',{seconds:snapshot.captureInterval}):t('Off')}
       </div>
       <button type="button" className="chat-send-context" disabled={disabled||!canSend}
-        title={supported?shortcuts?.send_screen:message} aria-label={t('Send screenshot now')} onClick={()=>void act?.('send_screen')}>
+        title={supported?[t(active?'Send selected sources now':'Send screenshot now'),shortcuts?.send_screen].filter(Boolean).join(' · '):message} aria-label={t(active?'Send selected sources now':'Send screenshot now')} onClick={()=>void act?.('send_screen')}>
         <Camera size={13}/>{t('Send now')}<ArrowUpRight size={13}/>
       </button>
     </section>

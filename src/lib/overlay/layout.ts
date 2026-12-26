@@ -1,4 +1,4 @@
-export const LAYOUT_ACTIONS=['listen','screenshot','continuous','answer','chat','tts','mode','settings'] as const;
+export const LAYOUT_ACTIONS=['listen','screenshot','continuous','answer','screen_text','chat','screen_marks','tts','mode','settings'] as const;
 export type LayoutAction=typeof LAYOUT_ACTIONS[number];
 export interface PanelAction{action:LayoutAction;enabled:boolean}
 export interface CustomPanel{id:string;monitor?:string|null;x:number;y:number;columns:number;gap:number;padding:number;button_size:number;opacity:number;actions:PanelAction[]}
@@ -7,17 +7,17 @@ function integer(value:number,min:number,max:number):boolean{return Number.isInt
 function validatePanel(panel:CustomPanel):void{
   if(!/^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/.test(panel.id))throw Error('Panel IDs must be 1–48 lowercase letters, digits or hyphens');
   if(!integer(panel.x,-2147483648,2147483647)||!integer(panel.y,-2147483648,2147483647))throw Error('Panel positions must be physical integer coordinates');
-  if(!integer(panel.columns,1,8)||!integer(panel.button_size,24,96)||!integer(panel.gap,0,32)||!integer(panel.padding,0,24))throw Error('Panel columns, button size, gap or padding is outside its allowed range');
+  if(!integer(panel.columns,1,LAYOUT_ACTIONS.length)||!integer(panel.button_size,24,96)||!integer(panel.gap,0,32)||!integer(panel.padding,0,24))throw Error('Panel columns, button size, gap or padding is outside its allowed range');
   if(!Number.isFinite(panel.opacity)||panel.opacity<0.05||panel.opacity>1)throw Error('Panel opacity must be between 0.05 and 1');
   if(panel.monitor!=null&&(!panel.monitor||new TextEncoder().encode(panel.monitor).length>512||/[\u0000-\u001f\u007f-\u009f]/.test(panel.monitor)))throw Error('Invalid panel monitor key');
-  if(panel.actions.length>8||panel.actions.some(a=>!LAYOUT_ACTIONS.includes(a.action)||typeof a.enabled!=='boolean')||new Set(panel.actions.map(a=>a.action)).size!==panel.actions.length)throw Error('Panel contains an unknown or duplicate action');
+  if(panel.actions.length>LAYOUT_ACTIONS.length||panel.actions.some(a=>!LAYOUT_ACTIONS.includes(a.action)||typeof a.enabled!=='boolean')||new Set(panel.actions.map(a=>a.action)).size!==panel.actions.length)throw Error('Panel contains an unknown or duplicate action');
 }
 export function validateLayout(panels:CustomPanel[]):void{
   if(!panels.length||panels.length>16)throw Error('A layout must contain 1–16 groups');
   panels.forEach(validatePanel);
   if(new Set(panels.map(p=>p.id)).size!==panels.length)throw Error('Duplicate panel ID');
   const actions=panels.flatMap(p=>p.actions.map(a=>a.action));
-  if(actions.length!==8||new Set(actions).size!==8)throw Error('Every action must belong to exactly one group, including disabled actions');
+  if(actions.length!==LAYOUT_ACTIONS.length||new Set(actions).size!==LAYOUT_ACTIONS.length)throw Error('Every action must belong to exactly one group, including disabled actions');
 }
 export function panelExtent(panel:CustomPanel):{width:number;height:number}{
   validatePanel(panel);const count=panel.actions.filter(a=>a.enabled).length;if(!count)return{width:0,height:0};
@@ -39,10 +39,13 @@ export function movePanel(panel:CustomPanel,x:number,y:number,monitor:LayoutMoni
 export function createPreset(preset:'buttons'|'sides'|'topbottom',monitor:LayoutMonitor):CustomPanel[]{
   const action=(action:LayoutAction):PanelAction=>({action,enabled:true});const offset=Math.round(12*monitor.scale);
   if(preset==='buttons')return LAYOUT_ACTIONS.map((name,index)=>{
-    const panel={...newPanel(name,monitor),actions:[action(name)]};return movePanel(panel,monitor.x+offset,monitor.y+offset+index*Math.round(52*monitor.scale),monitor);
+    const step=Math.round(52*monitor.scale),rows=Math.max(1,Math.floor((monitor.height-offset)/step));
+    const panel={...newPanel(name.replace(/_/g,'-'),monitor),actions:[action(name)]};
+    return movePanel(panel,monitor.x+offset+Math.floor(index/rows)*step,monitor.y+offset+(index%rows)*step,monitor);
   });
   return ['first','second'].map((id,index)=>{
-    const panel={...newPanel(id,monitor),columns:preset==='topbottom'?4:1,actions:LAYOUT_ACTIONS.slice(index*4,index*4+4).map(action)};
+    const half=LAYOUT_ACTIONS.length/2;
+    const panel={...newPanel(id,monitor),columns:preset==='topbottom'?half:1,actions:LAYOUT_ACTIONS.slice(index*half,index*half+half).map(action)};
     const extent=physicalExtent(panel,monitor);
     const x=preset==='sides'?(index?monitor.x+monitor.width-extent.width-offset:monitor.x+offset):monitor.x+(monitor.width-extent.width)/2;
     const y=preset==='topbottom'?(index?monitor.y+monitor.height-extent.height-offset:monitor.y+offset):monitor.y+(monitor.height-extent.height)/2;

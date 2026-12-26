@@ -28,7 +28,9 @@ test('an explicitly enabled screen request captures once and applies the returne
   };
   await f.controller.start();
   try{
-    await f.controller.action({id:'screen-mode',action:'screen_marks',source:'answer'});
+    assert.equal(f.controller.snapshot.screenMarksEnabled,true);
+    assert.equal(f.controller.snapshot.allowScreenCapture,false);
+    await f.controller.action({id:'capture-mode',action:'allow_screen_capture',source:'answer'});
     await f.controller.batch({request_id:321,frames:[],transcript:[],questions:['Label the equation']});
     assert.equal(captures,1);assert.equal(rounds,2);
     assert.equal(f.calls.find(call=>call.name==='set_screen_marks')?.args.marks[0].text,'$x^2$');
@@ -340,20 +342,21 @@ function recordingFixture(){
   const act=action=>f.controller.action({action,id:'capture-'+(++id),source:'answer'});
   return {...f,act,capture,capabilities};
 }
-test('single-channel start never opens the other device, force drains just its buffer and keeps it active',async()=>{
+test('single-channel start never opens the other device, force drains all selected inputs together',async()=>{
   const {controller:c,act,calls,capture}=recordingFixture();await c.start();
   try{
     await act('toggle_mic');
     assert.equal(c.snapshot.micActive,true);assert.equal(c.snapshot.systemActive,false);
     assert.equal(c.snapshot.captureInterval,5);
-    assert.deepEqual(calls.find(call=>call.name==='start_microphone').args,{deviceId:null,segmented:true});
+    assert.deepEqual(calls.find(call=>call.name==='start_microphone').args,{deviceId:null,segmented:true,earlyEndpoint:true});
     assert.ok(!calls.some(call=>call.name==='start_system_audio_capture'));
     await act('toggle_system');await act('send_system');
-    assert.deepEqual(calls.filter(call=>call.name==='flush_audio_segment').map(call=>call.args.channel),['[system]']);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(calls.filter(call=>call.name==='flush_audio_segment').map(call=>call.args.channel),['[mic]','[system]']);
     assert.equal(c.snapshot.systemActive,true);
     await act('toggle_mic');assert.equal(c.snapshot.micActive,false);assert.equal(c.snapshot.systemActive,true);
     capture.interval=9;await c.refreshStatus();assert.equal(c.snapshot.captureInterval,9);
-    await act('send_transcript');assert.equal(calls.filter(call=>call.name==='flush_audio_segment').length,2);
+    await act('send_transcript');assert.equal(calls.filter(call=>call.name==='flush_audio_segment').length,3);
   }finally{await c.stop();}
 });
 test('muting a channel aborts late recognition, retains the other channel and releases both barriers',async()=>{
@@ -400,5 +403,87 @@ test('dispatch activity distinguishes mic, playback, screen and attached files',
     await c.batch({request_id:55,frames:[{monitor:'1'},{monitor:'attachment'}],questions:[],transcript:[{channel:'[mic]',text:'one'},{channel:'[system]',text:'two'}]});
     const {at,...counts}=c.snapshot.lastSent;assert.ok(at>0);
     assert.deepEqual(counts,{requestId:'55',frames:1,mic:1,system:1});
+  }finally{await c.stop();}
+});
+
+test('one deadline joins an early phrase, both active tails and the screen exactly once',async()=>{
+  const {controller:c,act,calls,handlers}=recordingFixture();
+  let resume;
+  const queued=new Promise(done=>resume=done);
+  const invoke=c.ports.invoke;
+  c.ports.invoke=async(name,args)=>{
+    const result=await invoke(name,args);
+    if(name!=='flush_audio_segment')return result;
+    assert.equal(args.take,true);
+    const bytes=Buffer.alloc(45);bytes.write('RIFF');bytes.write('WAVE',8);
+    bytes[44]=args.channel==='[mic]'?1:2;
+    return bytes.toString('base64');
+  };
+  c.ports.transcribe=async blob=>{
+    if(blob.size===1)return 'early';
+    const mic=new Uint8Array(await blob.arrayBuffer())[44]===1;
+    if(mic)await queued;
+    return mic?'mic':'playback';
+  };
+  await c.start();
+  try{
+    await act('toggle_mic');
+    const deadline=c.snapshot.nextSendAt;
+    assert.ok(deadline>Date.now()+4000);
+    await act('toggle_system');await act('toggle_screen');
+    assert.equal(c.snapshot.nextSendAt,deadline);
+    await c.audio(new Blob(['a']),'[mic]');
+    assert.ok(!calls.some(item=>item.name==='flush_continuous'));
+    handlers.get('capture-tick')(deadline);
+    handlers.get('capture-tick')(deadline);
+    await new Promise(done=>setImmediate(done));
+    assert.equal(calls.filter(item=>item.name==='stage_screen_frame').length,1);
+    assert.equal(c.snapshot.sendingBatch,true);
+    assert.equal(calls.filter(item=>item.name==='flush_continuous').length,0);
+    resume();await new Promise(done=>setImmediate(done));
+    assert.equal(c.snapshot.sendingBatch,false);
+    assert.deepEqual(calls.filter(item=>item.name==='continuous_add_transcript').map(item=>item.args.text),['early','playback','mic']);
+    assert.deepEqual(calls.filter(item=>item.name==='flush_continuous').map(item=>item.args),[{combined:true}]);
+    await act('toggle_screen');await act('toggle_mic');await act('toggle_system');
+    assert.equal(c.snapshot.nextSendAt,null);
+  }finally{resume();await c.stop();}
+});
+
+test('after speech drains the selected sources before the maximum wait and never opens a muted mic',async()=>{
+  const {controller:c,act,calls,capture}=recordingFixture();
+  capture.mode='after_speech';capture.max_wait_secs=15;
+  await c.start();
+  try{
+    await act('toggle_system');await act('toggle_screen');
+    assert.ok(c.snapshot.nextSendAt>Date.now()+14000);
+    await c.audio(new Blob(['phrase']),'[system]');
+    await new Promise(done=>setImmediate(done));
+    assert.deepEqual(calls.filter(x=>x.name==='flush_audio_segment').map(x=>x.args.channel),['[system]']);
+    assert.equal(calls.filter(x=>x.name==='stage_screen_frame').length,1);
+    assert.equal(calls.filter(x=>x.name==='flush_continuous').length,1);
+  }finally{await c.stop();}
+});
+
+test('captions stream without exposing split drawing commands or granting screen access',async()=>{
+  const {controller:c,act,calls}=recordingFixture();
+  await c.start();
+  try{
+    await act('screen_text');
+    c.ports.answer=async function*(input){
+      assert.match(input.screenInstructions,/fluely-screen/);
+      assert.doesNotMatch(input.screenInstructions,/fluely-capture/);
+      yield '<main>Latest</main><flue';
+      await c.publish(true);
+      assert.equal(c.snapshot.main,'Latest');
+      yield 'ly-screen>[{"op":"upsert","kind":"note","monitor":"primary","text":"$x$","id":"a","x":50,"y":70,"width":120,"height":150}]</fluely-screen>';
+    };
+    await c.batch({request_id:351,questions:['Solve'],frames:[],transcript:[]});
+    assert.equal(c.snapshot.main,'Latest');
+    assert.ok(!calls.some(x=>x.name==='capture_for_answer'||x.name==='present_answer_window'));
+    assert.ok(calls.some(x=>x.name==='set_screen_hud'&&x.args.hud?.main==='Latest'));
+    await act('screen_marks');
+    assert.equal(c.snapshot.screenTextEnabled,true);
+    await act('screen_text');
+    assert.equal(calls.filter(x=>x.name==='set_screen_hud').at(-1).args.hud,null);
   }finally{await c.stop();}
 });

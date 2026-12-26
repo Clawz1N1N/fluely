@@ -1,11 +1,13 @@
 //! Pure custom panel layout contract. Positions are physical; sizes are CSS pixels.
 use serde::{Deserialize, Serialize};
-pub const ACTIONS: [&str; 8] = [
+pub const ACTIONS: [&str; 10] = [
     "listen",
     "screenshot",
     "continuous",
     "answer",
+    "screen_text",
     "chat",
+    "screen_marks",
     "tts",
     "mode",
     "settings",
@@ -55,7 +57,7 @@ fn validate_panel(panel: &CustomPanel) -> Result<(), String> {
     {
         return Err("Invalid panel monitor key".into());
     }
-    if !(1..=8).contains(&panel.columns)
+    if !(1..=ACTIONS.len() as u32).contains(&panel.columns)
         || !(24..=96).contains(&panel.button_size)
         || panel.gap > 32
         || panel.padding > 24
@@ -78,6 +80,27 @@ fn validate_panel(panel: &CustomPanel) -> Result<(), String> {
     }
     Ok(())
 }
+/// Extend existing eight-action layouts without changing any saved placement or toggle.
+pub fn upgrade_screen_controls(panels: &mut [CustomPanel]) {
+    if panels.iter().map(|p| p.actions.len()).sum::<usize>() != 8 {
+        return;
+    }
+    for (anchor, new_action) in [("answer", "screen_text"), ("chat", "screen_marks")] {
+        if let Some(panel) = panels
+            .iter_mut()
+            .find(|p| p.actions.iter().any(|a| a.action == anchor))
+        {
+            if panel.columns == panel.actions.len() as u32 && panel.columns > 1 {
+                panel.columns += 1;
+            }
+            panel.actions.push(PanelAction {
+                action: new_action.into(),
+                enabled: true,
+            });
+        }
+    }
+}
+
 pub fn validate_layout(panels: &[CustomPanel]) -> Result<(), String> {
     if panels.is_empty() || panels.len() > 16 {
         return Err("A layout must contain 1–16 groups".into());
@@ -147,13 +170,25 @@ mod tests {
         validate_layout(&[item]).unwrap();
     }
     #[test]
+    fn eight_button_upgrade_preserves_position_and_disabled_state() {
+        let mut item = panel();
+        item.actions.retain(|a| !a.action.starts_with("screen_"));
+        item.actions[0].enabled = false;
+        let mut groups = vec![item.clone()];
+        upgrade_screen_controls(&mut groups);
+        upgrade_screen_controls(&mut groups);
+        validate_layout(&groups).unwrap();
+        assert_eq!(groups[0].actions[..8], item.actions);
+        assert_eq!(groups[0].x, item.x);
+    }
+    #[test]
     fn grid_extent_has_no_empty_trailing_columns_and_counts_only_visible_buttons() {
         let mut item = panel();
         assert_eq!(
             panel_extent(&item).unwrap(),
             PanelExtent {
                 width: 144,
-                height: 144
+                height: 192
             }
         );
         item.actions

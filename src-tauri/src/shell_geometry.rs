@@ -48,8 +48,13 @@ pub fn default_position(label: &str, monitor: Bounds, size: Extent, button_index
         "strip-right" => (mx + monitor.width as i64 - size.width as i64, centered_y),
         "strip-top" => (centered_x, my),
         "strip-bottom" => (centered_x, my + monitor.height as i64 - size.height as i64),
-        label if label.starts_with("button-") => (mx + (16.0 * scale).round() as i64,
-            my + monitor.height as i64 / 6 + button_index as i64 * (56.0 * scale).round() as i64),
+        label if label.starts_with("button-") => {
+            let start = monitor.height as i64 / 6;
+            let step = (56.0 * scale).round().max(1.0) as i64;
+            let rows = ((monitor.height as i64 - start - size.height as i64) / step + 1).max(1);
+            (mx + (16.0 * scale).round() as i64 + button_index as i64 / rows * step,
+             my + start + button_index as i64 % rows * step)
+        }
         _ => (centered_x, centered_y),
     };
     clamp(Point { x: coordinate(x), y: coordinate(y) }, size, monitor)
@@ -93,6 +98,15 @@ mod tests {
         assert_eq!(right, Point { x: -84, y: 0 });
         let button = default_position("button-listen", left(), physical_extent(44.0, 44.0, 1.5), 0, 1.5);
         assert_eq!(button, Point { x: -1896, y: -60 });
+    }
+    #[test]
+    fn ten_buttons_wrap_to_second_column_on_short_screens() {
+        let bounds = Bounds { x: 0, y: 0, width: 900, height: 600 };
+        let points: std::collections::HashSet<_> = (0..10).map(|i| {
+            let point = default_position("button-any", bounds, physical_extent(44.0,44.0,1.5), i, 1.5);
+            (point.x,point.y)
+        }).collect();
+        assert_eq!(points.len(),10);
     }
     #[test]
     fn offscreen_saved_placement_finds_nearest_display() {

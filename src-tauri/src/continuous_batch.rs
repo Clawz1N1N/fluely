@@ -91,6 +91,7 @@ pub struct BatchQueue<F, T> {
     in_flight: Option<u64>,
     next_request_id: u64,
     audio_pending: usize,
+    combined_due: bool,
     forced: VecDeque<DispatchKind>,
 }
 
@@ -106,6 +107,7 @@ impl<F, T> Default for BatchQueue<F, T> {
             in_flight: None,
             next_request_id: 1,
             audio_pending: 0,
+            combined_due: false,
             forced: VecDeque::new(),
         }
     }
@@ -119,6 +121,7 @@ impl<F, T> BatchQueue<F, T> {
         self.questions.clear();
         self.first_pending = None;
         self.forced.clear();
+        self.combined_due = false;
         // Keep in_flight, next_request_id and audio_pending: their owners still
         // acknowledge/release exactly once after the transition cancels them.
         std::mem::take(&mut self.client_ids)
@@ -133,6 +136,7 @@ impl<F, T> BatchQueue<F, T> {
         }
         if self.frames.is_empty() && self.transcript.is_empty() && self.questions.is_empty(){
             self.first_pending=None;
+            self.combined_due=false;
         }
     }
     pub fn has_transcript(&self)->bool { !self.transcript.is_empty() }
@@ -210,6 +214,9 @@ impl<F, T> BatchQueue<F, T> {
     pub fn dispatch(&mut self) -> Option<Dispatch<F, T>> { self.dispatch_with_policy(true) }
 
     pub fn dispatch_with_policy(&mut self, include_automatic: bool) -> Option<Dispatch<F,T>> {
+        // A deadline can pass while the previous answer is still streaming.
+        // Preserve that deadline, but never flush new speech on an unrelated ACK.
+        self.combined_due |= include_automatic && self.first_pending.is_some();
         if self.in_flight.is_some() { return None; }
         let mut forced_index = None;
         self.forced.retain(|kind| match kind {
@@ -225,7 +232,7 @@ impl<F, T> BatchQueue<F, T> {
         }
         let kind = if let Some(index) = forced_index {
             self.forced.remove(index)?
-        } else if (include_automatic || !self.questions.is_empty())
+        } else if (self.combined_due || !self.questions.is_empty())
             && self.audio_pending == 0 && self.first_pending.is_some() {
             DispatchKind::Combined
         } else { return None };
@@ -239,6 +246,7 @@ impl<F, T> BatchQueue<F, T> {
         if kind != DispatchKind::Audio { batch.frames = std::mem::take(&mut self.frames); }
         if kind != DispatchKind::Screen { batch.transcript = std::mem::take(&mut self.transcript); }
         if kind == DispatchKind::Combined {
+            self.combined_due = false;
             batch.attachment_count = self.attachments.len();
             batch.frames.append(&mut self.attachments);
             batch.questions = std::mem::take(&mut self.questions);
@@ -246,6 +254,7 @@ impl<F, T> BatchQueue<F, T> {
         }
         if self.frames.is_empty() && self.transcript.is_empty() && self.questions.is_empty() {
             self.first_pending = None;
+            self.combined_due = false;
         }
         Some(batch)
     }
@@ -267,6 +276,7 @@ impl<F, T> BatchQueue<F, T> {
         }
         if batch.kind != DispatchKind::Screen { self.transcript = batch.transcript; }
         if batch.kind == DispatchKind::Combined {
+            self.combined_due = true;
             self.questions = batch.questions;
             self.client_ids = batch.client_ids;
         } else { self.forced.push_front(batch.kind); }
@@ -282,6 +292,32 @@ impl<F, T> BatchQueue<F, T> {
 mod tests {
     use super::*;
     use std::collections::HashMap;
+    #[test]
+    fn a_deadline_survives_backpressure_but_an_ack_does_not_send_early() {
+        let mut q = BatchQueue::default();
+        let now = Instant::now();
+        q.frames(vec![1], 3, now);
+        let first = q.dispatch().unwrap();
+        q.transcript("mic", now);
+        q.acknowledge(first.request_id).unwrap();
+        assert!(q.dispatch_with_policy(false).is_none());
+        q.frames(vec![2], 3, now);
+        q.audio(true).unwrap();
+        assert!(q.dispatch().is_none());
+        q.transcript("system", now);
+        q.audio(false).unwrap();
+        let second = q.dispatch_with_policy(false).unwrap();
+        assert_eq!(second.frames, [2]);
+        assert_eq!(second.transcript, ["mic", "system"]);
+        q.frames(vec![3], 3, now);
+        assert!(q.dispatch().is_none());
+        q.acknowledge(second.request_id).unwrap();
+        let third = q.dispatch_with_policy(false).unwrap();
+        assert_eq!(third.frames, [3]);
+        q.acknowledge(third.request_id).unwrap();
+        q.transcript("later", now);
+        assert!(q.dispatch_with_policy(false).is_none());
+    }
     #[test]
     fn muting_one_source_preserves_attachments_and_other_channel() {
         let mut q=BatchQueue::<u8,&str>::default();

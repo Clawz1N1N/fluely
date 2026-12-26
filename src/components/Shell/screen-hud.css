@@ -1,0 +1,22 @@
+.screen-caption {
+  color: white;
+  font-size: clamp(19px, 2.1vw, 34px);
+  line-height: 1.35;
+  font-weight: 800;
+  text-align: center;
+  overflow-wrap: anywhere;
+  text-shadow: 0 2px 4px black;
+  -webkit-text-stroke: .13em black;
+  paint-order: stroke fill;
+}
+.screen-caption > div {
+  padding: .25em;
+}
+.screen-caption :where(*) {
+  color: white !important;
+  background: transparent !important;
+  paint-order: stroke fill;
+}
+.screen-caption :where(pre, code) {
+  white-space: pre-wrap;
+}

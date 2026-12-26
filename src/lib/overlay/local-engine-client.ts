@@ -30,13 +30,33 @@ export function createLocalEngineClient(call: Invoke = invoke) {
   };
 }
 export function nativeMicrophoneWave(payload: string): Blob {
-  let bytes: Uint8Array;
-  try { bytes = Uint8Array.from(atob(payload), character => character.charCodeAt(0)); }
+  // A shared drain can contain 30 seconds of 96 kHz mono PCM16 loopback.
+  if (payload.length > 8_000_000) throw new Error('Invalid native microphone audio');
+  let raw: string;
+  try { raw = atob(payload); }
   catch { throw new Error('Invalid native microphone audio'); }
-  const signature = (offset: number) => String.fromCharCode(...bytes.slice(offset, offset + 4));
-  if (bytes.length < 44 || bytes.length > 1_000_000 || signature(0) !== 'RIFF' || signature(8) !== 'WAVE') {
+  if (raw.length < 44 || !raw.startsWith('RIFF') || !raw.startsWith('WAVE',8)) {
     throw new Error('Invalid native microphone audio');
   }
+  const bytes = new Uint8Array(raw.length);
+  for (let i=0;i<raw.length;i++) bytes[i]=raw.charCodeAt(i);
   return new Blob([bytes], { type: 'audio/wav' });
+}
+
+/** Whisper.cpp defaults to a 30 s encoder pass. The short window covers
+ * 12.8 s at 50 encoder frames/s, leaving 2.8 s padding for a 10 s clip.
+ * Only optimize Fluely's exact mono PCM16 layout. Unknown files keep defaults. */
+export async function shortWhisperClip(audio: Blob): Promise<boolean> {
+  if (audio.size <= 44 || audio.size > 44 + 10 * 96_000 * 2) return false;
+  const header = new DataView(await audio.slice(0,44).arrayBuffer());
+  const rate = header.getUint32(24,true);
+  return header.getUint32(0) === 0x52494646 && header.getUint32(4,true) === audio.size-8
+    && header.getUint32(8) === 0x57415645 && header.getUint32(12) === 0x666d7420
+    && header.getUint32(16,true) === 16 && header.getUint16(20,true) === 1
+    && header.getUint16(22,true) === 1 && rate >= 8_000 && rate <= 96_000
+    && header.getUint32(28,true) === rate*2 && header.getUint16(32,true) === 2
+    && header.getUint16(34,true) === 16 && header.getUint32(36) === 0x64617461
+    && header.getUint32(40,true) === audio.size-44 && audio.size%2 === 0
+    && audio.size-44 <= rate*20;
 }
 export const localEngineClient = createLocalEngineClient();

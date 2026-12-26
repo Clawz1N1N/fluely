@@ -1,6 +1,13 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {createPreset,validateLayout,panelExtent,moveAction,reorderAction,movePanel,LAYOUT_ACTIONS} from '../src/lib/overlay/layout.ts';
 const monitor={key:'left',x:-1920,y:-240,width:1920,height:1040,scale:1.5};
+test('screen controls have independent strip buttons, and small work areas wrap instead of stacking',()=>{
+  const sides=createPreset('sides',monitor);
+  assert.ok(sides[0].actions.some(a=>a.action==='screen_text'));
+  assert.ok(sides[1].actions.some(a=>a.action==='screen_marks'));
+  const buttons=createPreset('buttons',{...monitor,height:480});
+  assert.equal(new Set(buttons.map(p=>[p.x,p.y].join(','))).size,10);
+});
 test('each preset assigns every control exactly once and fits the monitor workarea',()=>{
   for(const preset of ['buttons','sides','topbottom']){const panels=createPreset(preset,monitor);validateLayout(panels);assert.deepEqual(panels.flatMap(p=>p.actions.map(a=>a.action)).sort(),[...LAYOUT_ACTIONS].sort());for(const panel of panels){const extent=panelExtent(panel);assert.ok(panel.x>=monitor.x&&panel.y>=monitor.y);assert.ok(panel.x+Math.round(extent.width*monitor.scale)<=monitor.x+monitor.width);assert.ok(panel.y+Math.round(extent.height*monitor.scale)<=monitor.y+monitor.height);}}
 });

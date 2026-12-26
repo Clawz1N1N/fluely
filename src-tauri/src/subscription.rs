@@ -13,10 +13,15 @@ use tokio::{
     sync::Mutex,
 };
 
+mod limits;
+use limits::{Limit, LimitCache};
+
 #[derive(Default)]
 pub struct SubscriptionState {
     login: Mutex<()>,
     request: Mutex<()>,
+    google_limits: LimitCache,
+    codex_limits: LimitCache,
 }
 
 fn codex_binary() -> Result<PathBuf, String> {
@@ -126,24 +131,36 @@ fn codex_home_override() -> Result<Option<PathBuf>, String> {
     let blocked = configured.is_some_and(|root| {
         let tmp = root.join("tmp").join("arg0-windows");
         let base = if tmp.is_dir() { tmp } else { root };
-        if !base.is_dir() { return false; }
+        if !base.is_dir() {
+            return false;
+        }
         let probe = base.join(format!(".fluely-access-{}", std::process::id()));
         match std::fs::create_dir(&probe) {
-            Ok(()) => { let _ = std::fs::remove_dir(probe); false }
+            Ok(()) => {
+                let _ = std::fs::remove_dir(probe);
+                false
+            }
             Err(error) => error.kind() == std::io::ErrorKind::PermissionDenied,
         }
     });
     let home = if blocked {
-        let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
-            .filter(|path| path.is_absolute()).ok_or("Windows local app data is unavailable.")?;
+        let local = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .ok_or("Windows local app data is unavailable.")?;
         let dir = local.join("com.clawz1n1n.fluely").join("codex");
         // Never store sign-in data in a portable executable directory, shared
         // folder or test profile if the OS also restricts local app data.
-        std::fs::create_dir_all(&dir).map_err(|_| {
-            "Windows blocked both Codex profiles. Open Fluely directly from the Start menu and retry.".to_owned()
-        })?;
-        Some(dir)
-    } else { None };
+        // Windows may allow the official CLI to use its own profile even
+        // when Fluely cannot create directories. Let the CLI decide.
+        match std::fs::create_dir_all(&dir) {
+            Ok(()) => Some(dir),
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => None,
+            Err(_) => return Err("Windows could not prepare a separate Codex profile.".into()),
+        }
+    } else {
+        None
+    };
     Ok(HOME.get_or_init(|| home).clone())
 }
 
@@ -350,12 +367,14 @@ pub async fn ask_chatgpt_subscription(
         .map_err(|_| "A ChatGPT subscription request is already running.")?;
     let binary = codex_binary()?;
     if !chatgpt_signed_in(&binary).await? {
-        if codex_home_override()?.is_some() { return Err("Your Codex profile is read-only for Fluely. Sign in to ChatGPT in AI settings to use a separate profile.".into()); }
+        if codex_home_override()?.is_some() {
+            return Err("Your Codex profile is read-only for Fluely. Sign in to ChatGPT in AI settings to use a separate profile.".into());
+        }
         return Err("Sign in with ChatGPT in AI settings first.".into());
     }
     let files = request_files(&app, images)?;
     let cli = codex_command(
-        &binary,
+        codex_process(&binary)?,
         &files,
         model.as_deref(),
         reasoning_effort.as_deref(),
@@ -364,12 +383,11 @@ pub async fn ask_chatgpt_subscription(
 }
 
 fn codex_command(
-    binary: &Path,
+    mut cli: Command,
     files: &RequestFiles,
     model: Option<&str>,
     effort: Option<&str>,
 ) -> Result<Command, String> {
-    let mut cli = codex_process(binary)?;
     // Newer CLIs reject force_login_method. We already check the ChatGPT login
     // before exec, strip API credentials and ignore the user's provider config.
     cli.args([
@@ -427,7 +445,7 @@ fn google_binary() -> Result<PathBuf, String> {
     }).ok_or_else(|| "Install Google Antigravity CLI 1.5.22 or later and sign in there with your Google account.".into())
 }
 
-async fn google_quota(binary: &Path) -> Result<bool, String> {
+async fn google_quota(binary: &Path) -> Result<Option<Vec<Limit>>, String> {
     // A cold start of agy usage can take over 15 seconds on Windows.
     let output = tokio::time::timeout(
         Duration::from_secs(45),
@@ -440,22 +458,61 @@ async fn google_quota(binary: &Path) -> Result<bool, String> {
     .map_err(|_| "Google Antigravity did not report account quota in time.")?
     .map_err(|error| format!("Read Google account quota: {error}"))?;
     if !output.status.success() {
-        return Ok(false);
+        return Ok(None);
     }
     let quota = serde_json::from_slice::<Value>(&output.stdout).ok();
-    Ok(quota.is_some_and(|value| {
-        (value.is_object() || value.is_array())
-            && !value
-                .as_object()
-                .is_some_and(|entries| entries.is_empty() || entries.contains_key("error"))
-            && !value.as_array().is_some_and(|entries| entries.is_empty())
-            && !matches!(value["status"].as_str(), Some("ERROR" | "FAILED" | "error"))
-    }))
+    Ok(quota
+        .filter(|value| {
+            (value.is_object() || value.is_array())
+                && !value
+                    .as_object()
+                    .is_some_and(|entries| entries.is_empty() || entries.contains_key("error"))
+                && !value.as_array().is_some_and(|entries| entries.is_empty())
+                && !matches!(value["status"].as_str(), Some("ERROR" | "FAILED" | "error"))
+        })
+        .map(|value| limits::google(&value)))
 }
 
 #[tauri::command]
-pub async fn google_subscription_status() -> Result<bool, String> {
-    google_quota(&google_binary()?).await
+pub async fn google_subscription_status(app: AppHandle) -> Result<bool, String> {
+    let binary = google_binary()?;
+    let state = app.state::<SubscriptionState>();
+    Ok(state
+        .google_limits
+        .read(google_quota(&binary))
+        .await?
+        .is_some())
+}
+
+#[tauri::command]
+pub async fn subscription_limits(app: AppHandle, provider: String) -> Result<Vec<Limit>, String> {
+    let state = app.state::<SubscriptionState>();
+    let limits = match provider.as_str() {
+        "google" => {
+            state
+                .google_limits
+                .read(google_quota(&google_binary()?))
+                .await?
+        }
+        "chatgpt" => {
+            state
+                .codex_limits
+                .read(async {
+                    let files = request_files(&app, Vec::new())?;
+                    let cli = codex_process(&codex_binary()?)?;
+                    tokio::time::timeout(
+                        Duration::from_secs(20),
+                        limits::codex_usage(cli, &files.path),
+                    )
+                    .await
+                    .map_err(|_| "Quota unavailable")?
+                    .map(Some)
+                })
+                .await?
+        }
+        _ => return Err("Unknown subscription provider.".into()),
+    };
+    Ok(limits.unwrap_or_default())
 }
 
 #[derive(serde::Serialize)]
@@ -566,6 +623,7 @@ pub async fn ask_google_subscription(
     images: Vec<String>,
     model: Option<String>,
     reasoning_effort: Option<String>,
+    on_chunk: Option<tauri::ipc::JavaScriptChannelId>,
 ) -> Result<String, String> {
     if window.label() != "main" {
         return Err("Only the Fluely service can submit a subscription request.".into());
@@ -579,7 +637,12 @@ pub async fn ask_google_subscription(
         .try_lock()
         .map_err(|_| "A subscription request is already running.")?;
     let binary = google_binary()?;
-    if !google_quota(&binary).await? {
+    if state
+        .google_limits
+        .read(google_quota(&binary))
+        .await?
+        .is_none()
+    {
         return Err(
             "Sign in to Antigravity with your Google account and verify agy usage first.".into(),
         );
@@ -600,6 +663,7 @@ pub async fn ask_google_subscription(
             parts,
             option_id(model.as_deref())?,
             option_id(reasoning_effort.as_deref())?,
+            on_chunk.map(|channel| channel.channel_on(window.as_ref().clone())),
         ),
     )
     .await
@@ -668,6 +732,7 @@ async fn google_prompt(
     parts: Vec<Value>,
     model: Option<&str>,
     effort: Option<&str>,
+    on_chunk: Option<tauri::ipc::Channel<String>>,
 ) -> Result<String, String> {
     let GoogleSession {
         _child,
@@ -718,7 +783,12 @@ async fn google_prompt(
         serde_json::json!({"sessionId":id,"prompt":parts}),
     )
     .await?;
-    let completed = acp_response(&mut stdin, &mut stdout, 4, Some(id), &mut answer).await?;
+    let completed = acp_stream(&mut stdin, &mut stdout, 4, Some(id), &mut answer, |text| {
+        if let Some(channel) = &on_chunk {
+            let _ = channel.send(text.to_owned());
+        }
+    })
+    .await?;
     if completed["stopReason"] != "end_turn" || answer.trim().is_empty() {
         return Err("Antigravity did not return a completed answer. Check the Google account and its remaining quota.".into());
     }
@@ -755,6 +825,17 @@ async fn acp_response<R: tokio::io::AsyncBufRead + Unpin>(
     session: Option<&str>,
     answer: &mut String,
 ) -> Result<Value, String> {
+    acp_stream(writer, reader, id, session, answer, |_| {}).await
+}
+
+async fn acp_stream<R: tokio::io::AsyncBufRead + Unpin>(
+    writer: &mut (impl AsyncWrite + Unpin),
+    reader: &mut R,
+    id: u64,
+    session: Option<&str>,
+    answer: &mut String,
+    mut on_text: impl FnMut(&str),
+) -> Result<Value, String> {
     for _ in 0..8192 {
         let mut line = Vec::new();
         let length = reader
@@ -790,10 +871,11 @@ async fn acp_response<R: tokio::io::AsyncBufRead + Unpin>(
                 match update["sessionUpdate"].as_str() {
                     Some("agent_message_chunk") if update["content"]["type"] == "text" => {
                         if let Some(text) = update["content"]["text"].as_str() {
+                            if answer.len() + text.len() > 1_048_576 {
+                                return Err("Antigravity output exceeds the response limit.".into());
+                            }
                             answer.push_str(text);
-                        }
-                        if answer.len() > 1_048_576 {
-                            return Err("Antigravity output exceeds the response limit.".into());
+                            on_text(text);
                         }
                     }
                     Some("tool_call") => {
@@ -883,6 +965,31 @@ mod tests {
     use super::*;
     use tokio::io::{duplex, AsyncBufReadExt, BufReader};
 
+    #[tokio::test]
+    #[ignore = "Requires a signed-in Codex CLI and uses one subscription turn"]
+    async fn live_codex_quota_and_chat() {
+        let binary = codex_binary().unwrap();
+        assert!(chatgpt_signed_in(&binary).await.unwrap());
+        let files = RequestFiles {
+            path: std::env::temp_dir().join(format!("fluely-codex-test-{}", std::process::id())),
+            files: Vec::new(),
+        };
+        std::fs::create_dir(&files.path).unwrap();
+        let usage = tokio::time::timeout(
+            Duration::from_secs(20),
+            limits::codex_usage(codex_process(&binary).unwrap(), &files.path),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(!usage.is_empty());
+        let cli = codex_command(codex_process(&binary).unwrap(), &files, None, None).unwrap();
+        let text = run_prompt(cli, "Reply only with FLUELY_OK. Do not use tools.".into())
+            .await
+            .unwrap();
+        assert!(text.contains("FLUELY_OK"));
+    }
+
     #[test]
     fn catalogs_use_visible_models_and_their_advertised_efforts() {
         let codex = codex_models(&serde_json::json!({"models":[
@@ -911,7 +1018,7 @@ mod tests {
             files: Vec::new(),
         };
         let args = |model, effort| {
-            let cli = codex_command(Path::new("codex"), &files, model, effort).unwrap();
+            let cli = codex_command(command(Path::new("codex")), &files, model, effort).unwrap();
             cli.as_std()
                 .get_args()
                 .map(|arg| arg.to_string_lossy().into_owned())
@@ -940,7 +1047,10 @@ mod tests {
             b"Error: unknown configuration field 'force_login_method' private-data",
             std::process::ExitStatus::default(),
         );
-        let access = codex_failure(b"private-path: (os error 5)", std::process::ExitStatus::default());
+        let access = codex_failure(
+            b"private-path: (os error 5)",
+            std::process::ExitStatus::default(),
+        );
         assert!(access.contains("cannot write"));
         assert!(!access.contains("private-path"));
         assert!(error.contains("command option"));
@@ -967,15 +1077,18 @@ mod tests {
         let (mut writer, permission_reply) = duplex(4096);
         output.write_all(updates.as_bytes()).await.unwrap();
         let mut answer = String::new();
-        let result = acp_response(
+        let mut streamed = String::new();
+        let result = acp_stream(
             &mut writer,
             &mut BufReader::new(input),
             4,
             Some("test"),
             &mut answer,
+            |text| streamed.push_str(text),
         )
         .await
         .unwrap();
+        assert_eq!(streamed, "answer");
         let mut reply = String::new();
         BufReader::new(permission_reply)
             .read_line(&mut reply)
