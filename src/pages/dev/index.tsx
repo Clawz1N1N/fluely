@@ -27,7 +27,7 @@ export default function AISettings() {
     {error&&<p role="alert" className="text-sm text-destructive">{t(error)}</p>}
     <div key={`${kind}-${source}`} className="space-y-5">
       {source==='cloud'&&kind==='brain'&&<SubscriptionSettings/>}
-      {source==='local'&&kind!=='tts'&&<LocalEngineSettings kinds={kind==='brain'?['brain']:kind==='stt'?['stt','gguf-asr']:['vision']} hideHeader refreshKey={refreshKey} onProviderChanged={()=>setProviderRevision(value=>value+1)}/>}
+      {source==='local'&&kind!=='tts'&&<LocalEngineSettings kinds={kind==='brain'?['brain']:kind==='stt'?['gguf-asr','stt']:['vision']} hideHeader refreshKey={refreshKey} onProviderChanged={()=>setProviderRevision(value=>value+1)}/>}
       {source==='system'&&kind==='stt'&&<p className="text-sm text-muted-foreground">{t('Fetch models to list the Windows speech recognizers installed on this PC. Install a speech language pack if no recognizers are available.')}</p>}
       {(source!=='system'||kind==='stt')&&<ProviderModels kind={kind} source={source} hideHeader hideToolbar refreshKey={refreshKey+providerRevision}/>}
       {kind==='vision'&&<VisionConfiguration refreshKey={refreshKey+providerRevision}/>}

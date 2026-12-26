@@ -5,6 +5,35 @@ export const catalog: Record<string, Translations> = Object.create(null);
 
 // English and Ukrainian sources are aliases so older UI components share one catalog.
 const rows = String.raw`
+Model catalog|Каталог моделей|Каталог моделей
+Back to catalog|Назад до каталогу|Назад в каталог
+Add from Hugging Face|Додати з Hugging Face|Добавить из Hugging Face
+Name or owner/repository|Назва або автор/репозиторій|Название или автор/репозиторий
+Supported languages|Підтримувані мови|Поддерживаемые языки
+All languages|Усі мови|Все языки
+Sort models|Сортувати моделі|Сортировка моделей
+Featured|Рекомендовані|Рекомендуемые
+Smallest first|Спочатку найменші|Сначала наименьшие
+Fastest first|Спочатку найшвидші|Сначала самые быстрые
+Lowest WER|Найменше помилок|Меньше всего ошибок
+Max size, MB|До, МБ|До, МБ
+Min speed, ×|Швидкість від, ×|Скорость от, ×
+Reset filters|Скинути фільтри|Сбросить фильтры
+CPU speed vs real time on Ryzen 4750U. FLEURS WER for Q8_0 only. Lower error is better. Missing data is not scored.|Швидкість відносно реального часу на Ryzen 4750U. Помилки у словах за FLEURS лише для Q8_0. Менше помилок — краще. Без тесту оцінки немає.|Скорость относительно реального времени на Ryzen 4750U. Ошибки в словах по FLEURS только для Q8_0. Чем меньше ошибок, тем лучше. Без теста оценки нет.
+Public weights only. Check the architecture and license before loading. Filters and sorting apply to loaded results.|Лише відкриті для завантаження файли. Перевірте архітектуру та ліцензію. Фільтри й сортування діють на завантажені результати.|Только открытые для скачивания файлы. Проверьте архитектуру и лицензию. Фильтры и сортировка применяются к загруженным результатам.
+Language not specified|Мову не вказано|Язык не указан
+Selected|Вибрано|Выбрано
+No matching model files|Відповідних файлів моделей немає|Подходящих файлов моделей нет
+Searching Hugging Face…|Пошук на Hugging Face…|Поиск на Hugging Face…
+Some repositories could not be loaded.|Частину репозиторіїв не вдалося завантажити.|Часть репозиториев не удалось загрузить.
+Search timed out|Час пошуку вичерпано|Время поиска истекло
+Load more|Завантажити ще|Загрузить ещё
+Model selected. Press Start to load it.|Модель вибрано. Натисніть «Запустити».|Модель выбрана. Нажмите «Запустить».
+Model selected. Download the CPU engine or choose an executable.|Модель вибрано. Завантажте рушій для CPU або вкажіть його файл.|Модель выбрана. Загрузите движок для CPU или выберите его файл.
+Download cancelled|Завантаження скасовано|Загрузка отменена
+Model checksum mismatch|Контрольна сума моделі не збігається|Контрольная сумма модели не совпадает
+Unexpected model size|Розмір моделі не збігається|Размер модели не совпадает
+Another download is active|Уже триває інше завантаження|Уже идёт другая загрузка
 Send selected sources now|Надіслати вибрані джерела зараз|Отправить выбранные источники сейчас
 Send mode|Режим надсилання|Режим отправки
 Selected inputs travel together every 5 seconds by default. After speech sends at the first pause or the maximum wait below. Tap any active source to send the batch early.|Типово вибрані джерела надсилаються разом кожні 5 секунд. Режим «Після мовлення» надсилає запит після паузи або коли спливає вказаний нижче час очікування. Натисніть на статус активного джерела, щоб надіслати все раніше.|По умолчанию выбранные источники отправляются вместе каждые 5 секунд. Режим «После речи» отправляет запрос после паузы или по истечении указанного ниже времени ожидания. Нажмите на статус активного источника для досрочной отправки.
@@ -113,7 +142,8 @@ Use ChatGPT subscription|Використовувати підписку ChatGPT
 Sign in with ChatGPT|Увійти через ChatGPT|Войти через ChatGPT
 ChatGPT subscription active|Підписку ChatGPT вибрано|Подписка ChatGPT выбрана
 Windows blocked both Codex profiles. Open Fluely directly from the Start menu and retry.|Windows заблокувала обидва профілі Codex. Відкрийте Fluely через меню «Пуск» і повторіть спробу.|Windows заблокировала оба профиля Codex. Откройте Fluely через меню «Пуск» и повторите попытку.
-Codex cannot write its profile. Reopen Fluely and sign in to ChatGPT in AI settings.|Codex не може записувати дані профілю. Перезапустіть Fluely і ввійдіть у ChatGPT в налаштуваннях ШІ.|Codex не может записывать данные профиля. Перезапустите Fluely и войдите в ChatGPT в настройках ИИ.
+Voice downloaded. Save to use it.|Голос завантажено. Збережіть налаштування, щоб його використовувати.|Голос загружен. Сохраните настройки для его использования.
+Codex cannot write its profile. Start the packaged Fluely app from a normal Windows session and check profile access.|Codex не може записати дані профілю. Запустіть готову збірку Fluely у звичайному сеансі Windows і перевірте доступ до профілю.|Codex не может записать данные профиля. Запустите готовую сборку Fluely в обычном сеансе Windows и проверьте доступ к профилю.
 Your Codex profile is read-only for Fluely. Sign in to ChatGPT in AI settings to use a separate profile.|Fluely може лише читати профіль Codex. Увійдіть у ChatGPT в налаштуваннях ШІ, щоб використовувати окремий профіль.|Профиль Codex доступен Fluely только для чтения. Войдите в ChatGPT в настройках ИИ для использования отдельного профиля.
 Sign in with ChatGPT in AI settings first.|Спочатку увійдіть через ChatGPT у налаштуваннях ШІ.|Сначала войдите через ChatGPT в настройках ИИ.
 Install the official Codex CLI to use a ChatGPT subscription.|Встановіть офіційний Codex CLI, щоб використовувати підписку ChatGPT.|Установите официальный Codex CLI для использования подписки ChatGPT.

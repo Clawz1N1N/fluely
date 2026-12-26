@@ -108,7 +108,7 @@ Reasoning values are translated into each provider's protocol. Some models alway
 
 ## Local AI and speech
 
-The built-in downloader uses pinned official runtime packages and model revisions, checks sizes and SHA-256 hashes, and keeps source/license information beside downloads. Current recommendations favor modest CPU hardware; larger compatible models can be selected manually.
+Open **AI settings → Speech recognition → Local engines** to browse models by language, download size, speed and measured word error rate. **Add from Hugging Face** searches public repositories and accepts an exact owner/repository ID. The bundled index works offline. Downloads require a connection and use pinned revisions, file sizes and content hashes. See the [catalog and benchmark guide](docs/local-catalog.md).
 
 | Purpose | Engine |
 |---|---|
@@ -116,6 +116,7 @@ The built-in downloader uses pinned official runtime packages and model revision
 | Speech recognition | [whisper.cpp](https://github.com/ggml-org/whisper.cpp) |
 | GGUF speech recognition | [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) |
 | Visual understanding | llama.cpp / libmtmd |
+| Speech synthesis | [Piper voices](https://huggingface.co/rhasspy/piper-voices) with a separately installed Piper executable |
 
 Start with 4 threads and a 2048-token context on an 8 GB computer, then adjust to your hardware and workload. Running several models together consumes more memory than any single model. Performance and recognition accuracy depend on the model, language, audio, and machine.
 

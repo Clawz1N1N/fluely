@@ -25,7 +25,7 @@ export interface CaptureBatch {
   screenInstructions?:string;
 }
 type AudioSource='[mic]'|'[system]';
-interface AudioWork {tail?:Promise<void>;abort:AbortController;pending:number;draining?:boolean}
+interface AudioWork {tail?:Promise<void>;abort:AbortController;pending:number;bytes?:number;draining?:boolean}
 export interface CaptureOptions { interval?:number; max_wait_secs?:number; system_audio: boolean; microphone: boolean; mode?:string }
 export type AnswerChunk = string | { reset: true } | {vision:{monitor:string;text:string;timestamp?:number;frameIndex?:number}} | {context?:ContextUsage;compression?:ContextSummary};
 /** Companion windows need control state, never the full conversation archive.
@@ -85,6 +85,7 @@ export class ServiceController {
   private timer?:ReturnType<typeof setTimeout>;
   private timerPeriod=0;
   private cycle?:Promise<void>;
+  private followupEpoch?:number;
 
   private recordedTranscripts:Array<{channel:string;text:string}>=[];
   constructor(public ports: ServicePorts) {
@@ -311,7 +312,7 @@ export class ServiceController {
           try{
             const data=await this.ports.invoke<string|null>('flush_audio_segment',{channel,take:true});
             if(work.abort.signal.aborted||epoch!==this.modeEpoch)return;
-            if(data)await this.audio(nativeMicrophoneWave(data),channel);
+            if(data)await this.audio(nativeMicrophoneWave(data),channel,false,true);
             else await work.tail;
           }finally{work.draining=false;this.syncCaptureState();void this.publish();}
         });
@@ -326,6 +327,9 @@ export class ServiceController {
       this.cycle=undefined;
       this.snapshot.sendingBatch=false;
       void this.publish(true);
+      const again=this.followupEpoch;
+      this.followupEpoch=undefined;
+      if(again===this.modeEpoch)void this.sendSelected().catch(error=>this.setError(error));
     });
     return this.cycle;
   }
@@ -708,7 +712,7 @@ export class ServiceController {
       }
     });this.requests=next;return next;
   }
-  async audio(blob: Blob, channel:'[system]'|'[mic]',ownedFinalSegment=false): Promise<void> {
+  async audio(blob: Blob, channel:'[system]'|'[mic]',ownedFinalSegment=false,drained=false): Promise<void> {
     if(this.transitioning)return;
     const epoch=this.modeEpoch;const work=this.channels[channel];
     const signal=AbortSignal.any([this.abort.signal,work.abort.signal]);
@@ -718,7 +722,11 @@ export class ServiceController {
     const finishingOwnedMicrophone=ownedFinalSegment&&channel==='[mic]'&&this.microphoneCapturing;
     if(!this.alive||(!this.snapshot.listening&&!finishingOwnedMicrophone))return;
     if(channel==='[mic]'?!this.microphoneCapturing:!this.systemCapturing)return;
-    if(work.pending>=4){this.setError(new Error('Speech recognition is falling behind. Increase the send interval.'));return work.tail;}
+    // Bound memory by recorded bytes rather than dropping the fifth short phrase.
+    if((work.bytes??0)+blob.size>24*1024*1024||work.pending>=128){
+      this.setError(new Error('Speech recognition is falling behind. Increase the send interval.'));return work.tail;
+    }
+    work.bytes=(work.bytes??0)+blob.size;
     const previous=work.tail;
     const received=Date.now();
     work.pending++;this.syncCaptureState();void this.publish(true);
@@ -754,6 +762,7 @@ export class ServiceController {
     }catch(error){if(this.alive&&!signal.aborted)this.setError(error);}
     finally{
       work.pending--;
+      work.bytes=(work.bytes??blob.size)-blob.size;
       this.syncCaptureState();void this.publish();
       if(acquired){
         await this.ports.invoke('continuous_set_audio_pending',{pending:false});
@@ -762,9 +771,10 @@ export class ServiceController {
     }
     };
     work.tail=process().catch(error=>this.setError(error));
-    if(this.capture.mode==='after_speech'&&!this.cycle&&!this.snapshot.sleeping){
+    if(this.capture.mode==='after_speech'&&!this.snapshot.sleeping&&!drained){
       this.timerPeriod=0;this.scheduleSend();
-      void this.sendSelected().catch(error=>this.setError(error));
+      if(this.cycle)this.followupEpoch=epoch;
+      else void this.sendSelected().catch(error=>this.setError(error));
     }
     await work.tail;
   }

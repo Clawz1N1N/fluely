@@ -206,6 +206,8 @@ fn run_desktop() {
             local_engines::test_local_engine,
             local_engines::install_local_engine,
             local_engines::install_recommended_local_model,
+            local_engines::catalog::install_catalog_model,
+            local_engines::catalog::cancel_catalog_download,
             microphone::list_microphone_devices,
             microphone::get_microphone_status,
             microphone::start_microphone,

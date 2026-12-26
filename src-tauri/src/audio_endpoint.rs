@@ -68,6 +68,14 @@ impl Endpoint {
     }
 
     pub(super) fn take(&mut self, buffer: &mut Vec<f32>) -> Vec<f32> {
+        // A coordinated drain can race the start of the next utterance.
+        if self.voiced < MIN_VOICE && self.scanned - self.last < QUIET * self.frame {
+            return Vec::new();
+        }
+        self.finish(buffer)
+    }
+
+    pub(super) fn finish(&mut self, buffer: &mut Vec<f32>) -> Vec<f32> {
         let segment = if self.voiced >= MIN_VOICE {
             buffer.drain(..self.first);
             std::mem::take(buffer)
@@ -136,6 +144,26 @@ mod tests {
     }
 
     #[test]
+    fn new_onset_survives_early_drain_while_previous_phrase_is_processed() {
+        for rate in [16_000u32, 48_000] {
+            let now = Instant::now();
+            let mut ep = Endpoint::new(rate, None, now);
+            let frame = (rate / 50) as usize;
+            let mut pcm = Vec::new();
+            ep.append(&mut pcm, &vec![0.2; frame * 5], now);
+            assert!(ep.append(&mut pcm, &vec![0.; frame * 18], now));
+            assert_eq!(ep.take(&mut pcm).len(), frame * 23);
+            ep.append(&mut pcm, &vec![0.3; frame * 2 + 10], now);
+            assert!(ep.take(&mut pcm).is_empty());
+            ep.append(&mut pcm, &vec![0.4; frame * 5], now);
+            let second = ep.take(&mut pcm);
+            assert_eq!(second.len(), frame * 7 + 10);
+            assert_eq!(second[0], 0.3);
+            assert_eq!(second[frame * 7], 0.4);
+        }
+    }
+
+    #[test]
     fn timer_and_button_do_not_duplicate_speech_or_send_clicks() {
         let now = Instant::now();
         let mut endpoint = Endpoint::new(16_000, None, now);
@@ -144,7 +172,7 @@ mod tests {
         assert!(endpoint.take(&mut samples).is_empty());
         let utterance = vec![0.2; 16_000 * 6];
         assert!(!endpoint.append(&mut samples, &utterance, now));
-        assert_eq!(endpoint.take(&mut samples), utterance);
+        assert_eq!(endpoint.take(&mut samples).len(), utterance.len() + 320);
         assert!(endpoint.take(&mut samples).is_empty());
         let max = vec![0.23; 16_000 * 30];
         assert!(endpoint.append(&mut samples, &max, now));

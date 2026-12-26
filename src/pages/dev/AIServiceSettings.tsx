@@ -1,4 +1,4 @@
-import {useEffect,useMemo,useState,type ReactNode} from 'react';
+import {lazy,Suspense,useEffect,useMemo,useState,type ReactNode} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {t,useI18n} from '@/lib/i18n';
 import type {ProviderEntry} from '@/lib/overlay/provider-types';
@@ -32,12 +32,21 @@ export function VisionConfiguration({refreshKey=0}:{refreshKey?:number}) {
       </form></Section>}
  </fieldset></>;
 }
+const LocalCatalog=lazy(()=>import('@/pages/settings/components/LocalCatalog'));
 export function TtsOutputSettings({backend}:{backend:TtsSettings['backend']}) {
  useI18n();const {snapshot}=useServiceSnapshot();const {busy,error,setError,feedback,act}=useSave();
  const profiles=useMemo(browserTtsProfileStore,[]);
  const [tts,setTts]=useState<TtsSettings|null>(null),[nativeSettings,setNativeSettings]=useState<TtsSettings|null>(null);
  useEffect(()=>{let alive=true;void invoke<TtsSettings>('get_tts_settings').then(settings=>{if(alive){setNativeSettings(settings);setTts(profiles.load(settings,backend));}}).catch(error=>{if(alive)setError(String(error));});return()=>{alive=false;};},[backend,profiles]);
- return <><Feedback error={error} feedback={feedback}/><fieldset disabled={busy||!tts} className="min-w-0">
+ return <><Feedback error={error} feedback={feedback}/>
+ {backend==='piper'&&tts&&<Suspense fallback={null}>
+   <LocalCatalog kind="piper" disabled={busy} selected={tts.voice} install={(repo,files)=>void act(async()=>{
+     const model=await invoke<{model_path:string}>('install_catalog_model',{selection:{kind:repo.kind,id:repo.id,revision:repo.revision,files}}).catch(e=>{throw Error(String(e));});
+     const locale=files[0][0].split('/').pop()?.match(/^([a-z]{2,3})_([A-Z]{2})-/);
+     setTts({...tts,voice:model.model_path,language:locale?locale[1]+'-'+locale[2]:tts.language});
+   },'Voice downloaded. Save to use it.','Download failed')}/>
+ </Suspense>}
+ <fieldset disabled={busy||!tts} className="min-w-0">
       {tts && <Section title={t("Озвучення відповіді")}><form className="space-y-4" onSubmit={event => { event.preventDefault(); void act(async () => {
         if(!nativeSettings)return;
         const saved=await profiles.save(nativeSettings,tts,async settings=>{await invoke('update_tts_settings',{settings});setNativeSettings(settings);});

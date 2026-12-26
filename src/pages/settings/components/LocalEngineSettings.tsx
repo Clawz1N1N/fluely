@@ -1,8 +1,7 @@
-import { useEffect, useState } from 'react';
-import { openUrl } from '@tauri-apps/plugin-opener';
-import { listen } from '@tauri-apps/api/event';
+import { lazy, Suspense, useEffect, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { useI18n } from '@/lib/i18n';
-import { localEngineClient, type LocalEngineConfig, type LocalEngineField, type LocalEngineKind, type LocalEngineStatus } from '@/lib/overlay/local-engine-client';
+import { localEngineClient, type InstalledLocalModel, type LocalEngineConfig, type LocalEngineField, type LocalEngineKind, type LocalEngineStatus } from '@/lib/overlay/local-engine-client';
 
 const input = 'w-full rounded-md border bg-background px-3 py-2 text-sm';
 const button = 'rounded-md border px-3 py-2 text-sm disabled:opacity-50';
@@ -14,19 +13,7 @@ const hints = {
   vision: 'Choose a vision GGUF model and its matching mmproj projector. SmolVLM2 500M is a lightweight starting point; larger models can understand more detail.',
   'gguf-asr':'ASR GGUF models require a compatible speech engine. transcribe.cpp v0.4.0 supports Nemotron 3.5 ASR and other explicitly supported ASR families; a brain GGUF is incompatible. Fluely transcribes completed speech segments in an isolated CPU worker.',
 };
-const sources = {
-  brain: 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/tree/main',
-  stt: 'https://huggingface.co/ggerganov/whisper.cpp/tree/main',
-  vision: 'https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/tree/main',
-  'gguf-asr':'https://github.com/handy-computer/transcribe.cpp/blob/v0.4.0/README.md#supported-models',
-};
-const recommendations = {
-  brain: 'Recommended: Qwen2.5 0.5B Instruct Q4 (491 MB, Apache 2.0).',
-  stt: 'Recommended: multilingual Whisper tiny (78 MB, MIT).',
-  vision: 'Recommended: SmolVLM 256M Q8 plus matching projector (279 MB total, Apache 2.0). A small model can miss fine details.',
-  'gguf-asr':'Recommended: Nemotron 3.5 ASR Streaming 0.6B Q4_K_M (496 MB, OpenMDW 1.1). Supports Ukrainian, Russian, English and other listed languages. The official native CPU engine download is about 18 MB.',
-};
-
+const LocalCatalog = lazy(() => import('./LocalCatalog'));
 export function LocalEngineSettings({kinds:visibleKinds=kinds,hideHeader=false,refreshKey=0,onProviderChanged}:{kinds?:LocalEngineKind[];hideHeader?:boolean;refreshKey?:number;onProviderChanged?():void}={}) {
   const { t } = useI18n();
   const [configs, setConfigs] = useState<LocalEngineConfig[]>([]);
@@ -34,22 +21,19 @@ export function LocalEngineSettings({kinds:visibleKinds=kinds,hideHeader=false,r
   const [busy, setBusy] = useState<LocalEngineKind | null>(null);
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
-  const [progress, setProgress] = useState<{ kind: LocalEngineKind; name: string; received: number; total: number } | null>(null);
   useEffect(() => {
     let alive = true;
     void Promise.all([localEngineClient.configs(), localEngineClient.status()]).then(([configs, statuses]) => {
       if (alive) { setConfigs(configs); setStatuses(statuses); }
     }).catch(error => { if (alive) setError(String(error)); });
     const interval = setInterval(() => { void localEngineClient.status().then(status => { if (alive) setStatuses(status); }).catch(() => {}); }, 2000);
-    const subscription = listen<{ kind: LocalEngineKind; name: string; received: number; total: number }>('local-model-download', event => { if (alive) setProgress(event.payload); });
-    void subscription.catch(() => {});
-    return () => { alive = false; clearInterval(interval); void subscription.then(off => off()).catch(() => {}); };
+    return () => { alive = false; clearInterval(interval); };
   }, [refreshKey]);
   const change = (kind: LocalEngineKind, patch: Partial<LocalEngineConfig>) => {
     setConfigs(current => current.map(config => config.kind === kind ? { ...config, ...patch } : config));
   };
   const action = async (kind: LocalEngineKind, task: () => Promise<unknown>, success: string) => {
-    setBusy(kind); setError(''); setFeedback(''); setProgress(null);
+    setBusy(kind); setError(''); setFeedback('');
     try { await task(); setStatuses(await localEngineClient.status()); setFeedback(success); }
     catch (error) { setError(error instanceof Error ? error.message : String(error)); }
     finally { setBusy(null); }
@@ -78,7 +62,14 @@ export function LocalEngineSettings({kinds:visibleKinds=kinds,hideHeader=false,r
       return <article key={kind} className="space-y-3 rounded-lg border p-3">
         <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-medium">{t(titles[kind])}</h3><span className="text-sm">{t(status?.state === 'running' ? 'Running' : status?.state === 'starting' ? 'Starting' : status?.state === 'error' ? 'Error' : 'Stopped')}</span></div>
         <p className="text-sm text-muted-foreground">{t(hints[kind])}</p>
-        <p className="text-sm text-muted-foreground">{t(recommendations[kind])}</p>
+        <Suspense fallback={<p>{t('Loading local engine settings…')}</p>}>
+          <LocalCatalog kind={kind} disabled={disabled || running} selected={config.model_path} install={(repo,files)=>void action(kind,async()=>{
+            const model=await invoke<InstalledLocalModel>('install_catalog_model',{selection:{kind,id:repo.id,revision:repo.revision,files}});
+            const updated={...config,model_path:model.model_path,mmproj_path:model.mmproj_path};
+            await localEngineClient.save(updated);
+            change(kind,updated);
+          },config.executable?'Model selected. Press Start to load it.':'Model selected. Download the CPU engine or choose an executable.')} />
+        </Suspense>
         {pathField('executable', kind==='gguf-asr'?'ASR native library':'Engine executable', kind==='gguf-asr'?'transcribe.dll':kind === 'stt' ? 'whisper-server.exe' : 'llama-server.exe')}
         {pathField('model_path', 'Model file', kind === 'stt' ? 'ggml-base.bin' : 'model.gguf')}
         {kind === 'vision' && pathField('mmproj_path', 'Matching visual projector', 'mmproj.gguf')}
@@ -96,16 +87,10 @@ export function LocalEngineSettings({kinds:visibleKinds=kinds,hideHeader=false,r
             const executable = await localEngineClient.install(kind); const updated = { ...config, executable };
             await localEngineClient.save(updated); change(kind, { executable });
           }, 'Official CPU engine installed. Select a model file before starting.')}>{t('Download CPU engine')}</button>
-          <button className={button} disabled={disabled || running} onClick={() => void action(kind, async () => {
-            const executable = config.executable || await localEngineClient.install(kind);
-            const model = await localEngineClient.installModel(kind);
-            const updated = { ...config, executable, model_path: model.model_path, mmproj_path: model.mmproj_path, gpu_layers: 0 };
-            await localEngineClient.save(updated); change(kind, updated);
-          }, 'Recommended model downloaded and selected. Press Start to load it.')}>{t('Download recommended model')}</button>
-          <button className={button} disabled={disabled} onClick={() => void action(kind, () => openUrl(sources[kind]), '')}>{t('Find compatible models')}</button>
+
         </div>
         {starting && <p role="status" className="text-sm">{t('Loading the model. A large model can take up to two minutes.')}</p>}
-        {busy === kind && progress?.kind === kind && <div role="status" className="space-y-1 text-sm"><p>{t('Downloading model')} {Math.round(progress.received / progress.total * 100)}% — {progress.name}</p><progress className="w-full" value={progress.received} max={progress.total} /></div>}
+
         {status?.error && <p role="alert" className="break-words text-sm text-destructive">{t(status.error)}</p>}
         {!!status?.logs.length && <details><summary className="cursor-pointer text-sm">{t('Engine log')}</summary><pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2 text-xs">{status.logs.join('\n')}</pre></details>}
       </article>;

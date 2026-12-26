@@ -45,7 +45,7 @@ Copy-Item -LiteralPath (Join-Path $repo 'src-tauri\icons\128x128.png') -Destinat
 $readmePath=Join-Path $output 'README.md'
 $readme=(Get-Content -Raw -LiteralPath $readmePath).Replace('src-tauri/icons/128x128.png','docs/fluely-icon.png')
 [IO.File]::WriteAllText($readmePath,$readme,[Text.UTF8Encoding]::new($false))
-$guides=@('provider-models.md','vision-methods.md','sleep-mode.md','whisper-cpu-options.md','platforms.md','documents-context.md')
+$guides=@('provider-models.md','vision-methods.md','sleep-mode.md','whisper-cpu-options.md','local-catalog.md','platforms.md','documents-context.md')
 foreach($guide in $guides){Copy-Item -LiteralPath (Join-Path $repo "docs\$guide") -Destination (Join-Path $docs $guide) -Force}
 $licenses=Join-Path $docs 'licenses';New-Item -ItemType Directory -Path $licenses -Force | Out-Null
 Get-ChildItem -LiteralPath (Join-Path $repo 'docs\licenses') -File | ForEach-Object {Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $licenses $_.Name) -Force}

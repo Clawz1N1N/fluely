@@ -2,6 +2,7 @@ use super::{
     acp_request, acp_response, acp_write, values, BufReader, Command, Duration, Mutex, Path, Stdio,
     Value,
 };
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{future::Future, time::Instant};
 
 // Only expose quota information to the webview, never a CLI's raw account data.
@@ -14,9 +15,12 @@ pub struct Limit {
 }
 
 #[derive(Default)]
-pub struct LimitCache(Mutex<Option<(Instant, Vec<Limit>)>>);
+pub struct LimitCache(Mutex<Option<(Instant, Vec<Limit>)>>, AtomicBool);
 
 impl LimitCache {
+    pub fn invalidate(&self) {
+        self.1.store(true, Ordering::Release);
+    }
     // Share one short-lived usage probe between sign-in, chat and the send path.
     // A plan with no published buckets can still be authenticated.
     pub async fn read(
@@ -24,6 +28,9 @@ impl LimitCache {
         probe: impl Future<Output = Result<Option<Vec<Limit>>, String>>,
     ) -> Result<Option<Vec<Limit>>, String> {
         let mut cache = self.0.lock().await;
+        if self.1.swap(false, Ordering::AcqRel) {
+            *cache = None;
+        }
         if let Some((at, limits)) = cache.as_ref() {
             if at.elapsed() < Duration::from_secs(30) {
                 return Ok(Some(limits.clone()));
@@ -73,7 +80,7 @@ pub fn google(data: &Value) -> Vec<Limit> {
 
 fn codex(data: &Value) -> Vec<Limit> {
     let mut limits = Vec::new();
-    let mut append = |id: &str, bucket: &Value| {
+    let append = |limits: &mut Vec<Limit>, id: &str, bucket: &Value| {
         for key in ["primary", "secondary"] {
             let window = &bucket[key];
             let Some(used) = window["usedPercent"].as_f64() else {
@@ -95,11 +102,16 @@ fn codex(data: &Value) -> Vec<Limit> {
         .filter(|m| !m.is_empty())
     {
         for (id, bucket) in map {
-            append(id, bucket);
+            append(&mut limits, id, bucket);
         }
-    } else {
+    }
+    if limits.is_empty() {
         let bucket = &data["rateLimits"];
-        append(bucket["limitId"].as_str().unwrap_or("codex"), bucket);
+        append(
+            &mut limits,
+            bucket["limitId"].as_str().unwrap_or("codex"),
+            bucket,
+        );
     }
     limits
 }
@@ -161,12 +173,16 @@ mod tests {
             cache.read(async { panic!("duplicate probe") })
         );
         assert!(first.unwrap().is_some() && second.unwrap().is_some());
+        cache.invalidate();
+        assert!(cache.read(async { Ok(None) }).await.unwrap().is_none());
     }
 
     #[test]
     fn codex_handles_multiple_buckets_without_double_counting_legacy_view() {
         let legacy = json!({"primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":123}});
         let mut data = json!({"rateLimits":legacy});
+        assert_eq!(codex(&data)[0].remaining, "0%");
+        data["rateLimitsByLimitId"] = json!({"codex":{"primary":null}});
         assert_eq!(codex(&data)[0].remaining, "0%");
         data["rateLimitsByLimitId"] = json!({"codex":{"primary":{"usedPercent":22},"secondary":{"usedPercent":30,"windowDurationMins":10080}},"other":legacy});
         let parsed = codex(&data);

@@ -66,7 +66,7 @@ impl Pending {
     ) -> Option<Vec<f32>> {
         if let Some(endpoint) = self.endpoint.as_mut() {
             let ready = endpoint.append(&mut self.samples, samples, now);
-            return ready.then(|| self.drain(now));
+            return ready.then(|| endpoint.finish(&mut self.samples));
         }
         self.samples.extend_from_slice(samples);
         // Loopback stops producing frames when the last player goes quiet.

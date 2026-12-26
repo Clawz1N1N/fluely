@@ -464,6 +464,21 @@ test('after speech drains the selected sources before the maximum wait and never
   }finally{await c.stop();}
 });
 
+test('speech continuing during slower recognition stays in order and triggers another early send',async()=>{
+  const {controller:c,act,calls,capture}=recordingFixture();
+  capture.mode='after_speech';capture.max_wait_secs=30;
+  await c.start();
+  try{
+    await act('toggle_mic');
+    const phrases=Array.from({length:10},(_,i)=>'speech '+i);
+    c.ports.transcribe=async blob=>{await new Promise(r=>setImmediate(r));return blob.text()};
+    await Promise.all(phrases.map(text=>c.audio(new Blob([text]),'[mic]')));
+    await new Promise(r=>setImmediate(r));
+    assert.deepEqual(calls.filter(x=>x.name==='continuous_add_transcript').map(x=>x.args.text),phrases);
+    assert.ok(calls.filter(x=>x.name==='flush_continuous').length>=2);
+  }finally{await c.stop();}
+});
+
 test('captions stream without exposing split drawing commands or granting screen access',async()=>{
   const {controller:c,act,calls}=recordingFixture();
   await c.start();

@@ -70,7 +70,12 @@ fn run(args: &[String]) -> Result<(), String> {
                 .decode(encoded)
                 .map_err(|_| "Invalid ASR audio encoding")?;
             let pcm = audio::decode_wav(&wav)?;
-            session.transcribe(&pcm, audio::language_hint(&args[5]))
+            let language = if args[3].to_ascii_lowercase().contains("nemotron-3.5") {
+                audio::language_hint(&args[5])
+            } else {
+                (args[5] != "auto").then_some(args[5].as_str())
+            };
+            session.transcribe(&pcm, language)
         })();
         match result {
             Ok(text) => write_response(&serde_json::json!({"text":text}))?,

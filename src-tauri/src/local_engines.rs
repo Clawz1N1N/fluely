@@ -1,4 +1,4 @@
-//! Owned, loopback-only llama.cpp/whisper.cpp servers. No shell or model downloads.
+//! Local engine lifecycle, loopback servers and verified model downloads.
 #[path = "local_engine_asr_worker.rs"]
 mod asr_worker;
 #[path = "local_engine_core.rs"]
@@ -7,6 +7,8 @@ mod core;
 mod job;
 #[path = "local_model_manifest.rs"]
 mod models;
+#[path = "local_catalog.rs"]
+pub mod catalog;
 pub fn gguf_asr_worker_mode() -> bool {
     asr_worker::worker_mode()
 }
@@ -223,6 +225,7 @@ pub struct LocalEngineState {
     vision: EngineSlot,
     gguf_asr: EngineSlot,
     installing: tokio::sync::Mutex<()>,
+    cancel_download: AtomicBool,
     asr_admission: AsrAdmission,
 }
 struct AsrAdmission(tokio::sync::Semaphore);

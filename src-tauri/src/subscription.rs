@@ -202,6 +202,7 @@ pub async fn sign_in_chatgpt_subscription(
         .map_err(|_| "ChatGPT sign-in is already open.")?;
     let binary = codex_binary()?;
     if chatgpt_signed_in(&binary).await? {
+        state.codex_limits.invalidate();
         return Ok(true);
     }
     let exit = tokio::time::timeout(
@@ -219,6 +220,7 @@ pub async fn sign_in_chatgpt_subscription(
     if !exit.success() {
         return Err("ChatGPT sign-in did not complete.".into());
     }
+    state.codex_limits.invalidate();
     chatgpt_signed_in(&binary).await
 }
 
@@ -289,7 +291,7 @@ fn codex_failure(stderr: &[u8], status: std::process::ExitStatus) -> String {
     // Only expose the error category and process status.
     let detail = String::from_utf8_lossy(stderr).to_ascii_lowercase();
     if detail.contains("os error 5)") || detail.contains("permission denied") {
-        return "Codex cannot write its profile. Reopen Fluely and sign in to ChatGPT in AI settings.".into();
+        return "Codex cannot write its profile. Start the packaged Fluely app from a normal Windows session and check profile access.".into();
     }
     let cause = if detail.contains("unknown configuration field")
         || detail.contains("unexpected argument")
@@ -379,7 +381,9 @@ pub async fn ask_chatgpt_subscription(
         model.as_deref(),
         reasoning_effort.as_deref(),
     )?;
-    run_prompt(cli, prompt).await
+    let result = run_prompt(cli, prompt).await;
+    state.codex_limits.invalidate();
+    result
 }
 
 fn codex_command(

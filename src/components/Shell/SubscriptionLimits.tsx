@@ -1,4 +1,4 @@
-import {memo, useEffect, useState} from 'react';
+import {memo, useEffect, useRef, useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {useI18n} from '@/lib/i18n';
 import {listenChatPreferences} from '@/lib/overlay/chat-preferences';
@@ -19,6 +19,8 @@ export function SubscriptionLimits({snapshot,fallback}:{snapshot:ServiceSnapshot
   const {t}=useI18n();
   const [provider,setProvider]=useState<Provider>();
   const [result,setResult]=useState<{provider:Provider;limits:Limit[]}>();
+  const lastProbe=useRef<{provider:Provider;at:number}|undefined>(undefined);
+  const waiting=provider==='chatgpt'&&snapshot.busy;
   useEffect(()=>{
     let disposed=false,off:(()=>void)|undefined;
     void listenChatPreferences(prefs=>{
@@ -27,17 +29,21 @@ export function SubscriptionLimits({snapshot,fallback}:{snapshot:ServiceSnapshot
     return ()=>{disposed=true;off?.();};
   },[]);
   useEffect(()=>{
-    if(!provider||!snapshot.answerVisible)return;
+    if(!provider||!snapshot.answerVisible||waiting)return;
     let disposed=false,timer:number|undefined;
     const refresh=async()=>{
+      lastProbe.current={provider,at:Date.now()};
       const limits=await invoke<Limit[]>('subscription_limits',{provider}).catch(()=>[]);
       if(disposed)return;
       setResult({provider,limits});
       timer=window.setTimeout(refresh,60_000);
     };
-    void refresh();
+    const last=lastProbe.current;
+    const delay=provider==='chatgpt'&&last?.provider===provider?Math.max(0,last.at+12_000-Date.now()):0;
+    if(delay)timer=window.setTimeout(refresh,delay);
+    else void refresh();
     return ()=>{disposed=true;window.clearTimeout(timer);};
-  },[provider,snapshot.answerVisible]);
+  },[provider,snapshot.answerVisible,waiting]);
 
   if(!provider)return <span title={fallback}>{fallback}</span>;
   if(result?.provider!==provider)return t('Loading…');
