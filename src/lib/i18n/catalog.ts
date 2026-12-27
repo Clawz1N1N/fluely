@@ -5,6 +5,10 @@ export const catalog: Record<string, Translations> = Object.create(null);
 
 // English and Ukrainian sources are aliases so older UI components share one catalog.
 const rows = String.raw`
+Answer image|Зображення відповіді|Изображение ответа
+Could not render the answer image.|Не вдалося створити зображення відповіді.|Не удалось создать изображение ответа.
+Also send each reply as an image|Додатково надсилати кожну відповідь як зображення|Также отправлять каждый ответ как изображение
+Diagrams, formulas and model images are included even when this is off. Input screenshots and files are excluded.|Схеми, формули й зображення від моделі надсилаються й без цієї опції. Ваші знімки екрана та файли не пересилаються.|Схемы, формулы и изображения от модели отправляются и без этой опции. Ваши снимки экрана и файлы не пересылаются.
 Telegram bot|Бот Telegram|Бот Telegram
 Verify the saved chat {chat} before enabling automatic delivery. Choose Enter chat ID and save again.|Підтвердьте збережений чат {chat} перед увімкненням автоматичного надсилання. Натисніть «Ввести ID чату» та збережіть знову.|Подтвердите сохранённый чат {chat} перед включением автоматической отправки. Нажмите «Ввести ID чата» и сохраните снова.
 Saved Messages|Обране|Избранное

@@ -75,9 +75,15 @@ pub struct Relay {
     pair: tokio::sync::Mutex<Option<Pair>>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+enum Delivery {
+    Text(String),
+    Photo(std::sync::Arc<[u8]>),
+}
+
 struct Pipe {
     account: String,
-    sender: mpsc::Sender<String>,
+    sender: mpsc::Sender<Delivery>,
     worker: tauri::async_runtime::JoinHandle<()>,
 }
 impl Drop for Pipe {
@@ -306,6 +312,9 @@ async fn request(client: &reqwest::Client, url: &str, body: Value) -> Result<Val
         .send()
         .await
         .map_err(|_| "network")?;
+    decode(response).await
+}
+async fn decode(response: reqwest::Response) -> Result<Value, &'static str> {
     let status = response.status();
     let bytes = response.bytes().await.map_err(|_| "network")?;
     let mut data = serde_json::from_slice::<serde_json::Value>(&bytes).unwrap_or_default();
@@ -324,6 +333,41 @@ async fn request(client: &reqwest::Client, url: &str, body: Value) -> Result<Val
             _ => "network",
         },
     )
+}
+
+async fn post_photo(
+    client: &reqwest::Client,
+    url: &str,
+    chat: &str,
+    png: &[u8],
+) -> Result<(), &'static str> {
+    use ring::rand::SecureRandom;
+    if !valid_chat(chat) {
+        return Err("chat");
+    }
+    telegram_saved::validate_photo(png).map_err(|_| "size")?;
+    let mut bytes = [0u8; 16];
+    ring::rand::SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| "network")?;
+    let boundary: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let mut body=format!("--{boundary}\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n{chat}\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"fluely.png\"\r\nContent-Type: image/png\r\n\r\n").into_bytes();
+    body.extend_from_slice(png);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    let response = client
+        .post(url)
+        .header(
+            "Content-Type",
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .body(body)
+        .send()
+        .await
+        .map_err(|_| "network")?;
+    if !decode(response).await?["message_id"].is_number() {
+        return Err("network");
+    }
+    Ok(())
 }
 
 async fn post(
@@ -403,6 +447,16 @@ fn status(app: &AppHandle) -> Result<MirrorStatus, &'static str> {
     })
 }
 #[tauri::command]
+pub fn telegram_mirror_active(app: AppHandle) -> bool {
+    let state = app.state::<Relay>();
+    [&state.bot, &state.saved].iter().any(|slot| {
+        slot.lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|p| !p.sender.is_closed())
+    })
+}
+#[tauri::command]
 pub async fn telegram_mirror_status(window: WebviewWindow) -> Result<MirrorStatus, &'static str> {
     if !authorized(&window) {
         return Err("denied");
@@ -460,17 +514,41 @@ fn report(app: &AppHandle, target: &str, code: &str) {
     );
 }
 fn start(app: AppHandle, account: String, bot: Option<Bot>) -> Pipe {
-    let (sender, mut receiver) = mpsc::channel::<String>(64);
+    let (sender, mut receiver) = mpsc::channel::<Delivery>(24);
     let id = account.clone();
     let worker = tauri::async_runtime::spawn(async move {
-        while let Some(text) = receiver.recv().await {
+        while let Some(item) = receiver.recv().await {
             if let Some(bot) = &bot {
-                if let Err(err) = deliver(bot, &text).await {
-                    report(&app, "bot", err.code);
+                let result = match item {
+                    Delivery::Text(text) => deliver(bot, &text)
+                        .await
+                        .map(|_| ())
+                        .map_err(|err| err.code),
+                    Delivery::Photo(bytes) => match bot_client() {
+                        Ok(client) => {
+                            post_photo(
+                                client,
+                                &format!("https://api.telegram.org/bot{}/sendPhoto", bot.token),
+                                &id,
+                                &bytes,
+                            )
+                            .await
+                        }
+                        Err(code) => Err(code),
+                    },
+                };
+                if let Err(code) = result {
+                    report(&app, "bot", code);
                 }
                 tokio::time::sleep(Duration::from_millis(1100)).await;
-            } else if let Err(code) = telegram_saved::send(&app, &text, &id).await {
-                report(&app, "saved", &code);
+            } else {
+                let result = match item {
+                    Delivery::Text(text) => telegram_saved::send(&app, &text, &id).await,
+                    Delivery::Photo(bytes) => telegram_saved::send_photo(&app, &bytes, &id).await,
+                };
+                if let Err(code) = result {
+                    report(&app, "saved", &code);
+                }
             }
         }
     });
@@ -513,22 +591,35 @@ fn visible_text(e: &SessionEvent) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-pub fn mirror(app: &AppHandle, event: &SessionEvent) {
-    enqueue(&app.state::<Relay>(), event, |name, code| {
+pub fn mirror(app: &AppHandle, event: &SessionEvent, photo: Option<Vec<u8>>) {
+    enqueue(&app.state::<Relay>(), event, photo, |name, code| {
         report(app, name, code)
     })
 }
-fn enqueue(state: &Relay, event: &SessionEvent, on_error: impl Fn(&str, &str)) {
-    let mut text = None;
+fn enqueue(
+    state: &Relay,
+    event: &SessionEvent,
+    photo: Option<Vec<u8>>,
+    on_error: impl Fn(&str, &str),
+) {
+    if event.incomplete == Some(true) || event.mode.as_deref() == Some("sleep") {
+        return;
+    }
+    let item = if event.kind == "illustration" {
+        let Some(bytes) = photo else { return };
+        Delivery::Photo(bytes.into())
+    } else {
+        let Some(text) = visible_text(event) else {
+            return;
+        };
+        Delivery::Text(text)
+    };
     for (name, slot) in [("bot", &state.bot), ("saved", &state.saved)] {
         let guard = slot.lock().unwrap();
         if let Some(pipe) = guard.as_ref() {
-            let Some(msg) = text.get_or_insert_with(|| visible_text(event)) else {
-                return;
-            };
-            if msg.encode_utf16().count() > 65536 {
+            if matches!(&item,Delivery::Text(msg) if msg.encode_utf16().count()>65536) {
                 on_error(name, "size");
-            } else if pipe.sender.try_send(msg.clone()).is_err() {
+            } else if pipe.sender.try_send(item.clone()).is_err() {
                 on_error(name, "rate");
             }
         }
@@ -570,9 +661,13 @@ mod tests {
             for (key, value) in data.as_object().unwrap() {
                 event[key] = value.clone();
             }
-            enqueue(&state, &serde_json::from_value(event).unwrap(), |_, _| {
-                panic!("dispatch failed")
-            });
+            let bytes = (event["kind"] == "illustration").then(|| vec![1, 2, 3]);
+            enqueue(
+                &state,
+                &serde_json::from_value(event).unwrap(),
+                bytes,
+                |_, _| panic!("dispatch failed"),
+            );
         };
         send(json!({"text":"before opt-in"}));
         let mut bot = connect(&state.bot);
@@ -593,19 +688,27 @@ mod tests {
         ] {
             send(json!({"kind":kind}));
         }
+        send(json!({"kind":"illustration"}));
         for rx in [&mut bot, &mut saved] {
-            assert_eq!(rx.try_recv().unwrap(), "Де?");
-            assert_eq!(rx.try_recv().unwrap(), "Here\n\nExplanation");
+            assert_eq!(rx.try_recv().unwrap(), Delivery::Text("Де?".into()));
+            assert_eq!(
+                rx.try_recv().unwrap(),
+                Delivery::Text("Here\n\nExplanation".into())
+            );
+            assert_eq!(
+                rx.try_recv().unwrap(),
+                Delivery::Photo(vec![1, 2, 3].into())
+            );
             assert!(rx.try_recv().is_err());
         }
         *state.bot.lock().unwrap() = None;
         send(json!({"main":"screen"}));
         assert!(bot.try_recv().is_err());
-        assert_eq!(saved.try_recv().unwrap(), "screen");
+        assert_eq!(saved.try_recv().unwrap(), Delivery::Text("screen".into()));
         *state.saved.lock().unwrap() = None;
         let mut bot = connect(&state.bot);
         send(json!({"main":"bot only"}));
-        assert_eq!(bot.try_recv().unwrap(), "bot only");
+        assert_eq!(bot.try_recv().unwrap(), Delivery::Text("bot only".into()));
         assert!(saved.try_recv().is_err());
     }
     #[test]
@@ -624,6 +727,117 @@ mod tests {
         let parts = chunks(&text);
         assert_eq!(parts.concat(), text);
         assert!(parts.iter().all(|p| p.encode_utf16().count() <= 4096));
+    }
+
+    #[tokio::test]
+    async fn loopback_uploads_a_real_png_as_photo() {
+        let mut buf = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(64, 64)
+            .write_to(&mut buf, image::ImageFormat::Png)
+            .unwrap();
+        check_upload(buf.into_inner()).await;
+    }
+
+    #[tokio::test]
+    async fn mirror_rendered_replies_to_both_queues_and_check_photo_payloads() {
+        let state = Relay::default();
+        let connect = |slot: &Mutex<Option<Pipe>>| {
+            let (sender, rx) = mpsc::channel(24);
+            *slot.lock().unwrap() = Some(Pipe {
+                sender,
+                account: "fixture".into(),
+                worker: tauri::async_runtime::spawn(async {}),
+            });
+            rx
+        };
+        let mut bot = connect(&state.bot);
+        let mut saved = connect(&state.saved);
+        for name in ["discrete", "analysis", "euclid", "matrix"] {
+            let event: SessionEvent = serde_json::from_value(
+                json!({"id":name,"kind":"illustration","text":"","timestamp":1}),
+            )
+            .unwrap();
+            let mut count = 0;
+            for page in 0..16 {
+                let png = if let Some(dir) = std::env::var_os("FLUELY_MATH_FIXTURES") {
+                    let path = std::path::PathBuf::from(dir).join(format!("{name}{page}.png"));
+                    if !path.exists() {
+                        break;
+                    }
+                    std::fs::read(path).unwrap()
+                } else {
+                    if page == 2 {
+                        break;
+                    }
+                    let mut buf = std::io::Cursor::new(Vec::new());
+                    image::DynamicImage::new_rgb8(64 + page, 64)
+                        .write_to(&mut buf, image::ImageFormat::Png)
+                        .unwrap();
+                    buf.into_inner()
+                };
+                enqueue(&state, &event, Some(png.clone()), |_, _| {
+                    panic!("queue error")
+                });
+                for rx in [&mut bot, &mut saved] {
+                    let Delivery::Photo(data) = rx.try_recv().unwrap() else {
+                        panic!("expected a photo")
+                    };
+                    assert_eq!(&*data, png);
+                    telegram_saved::validate_photo(&data).unwrap();
+                    assert!(rx.try_recv().is_err());
+                }
+                check_upload(png).await;
+                count += 1;
+            }
+            println!("{name}: {count} images per destination");
+            assert!(count >= 2);
+        }
+    }
+    async fn check_upload(png: Vec<u8>) {
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!(
+            "http://{}/botTEST/sendPhoto",
+            listener.local_addr().unwrap()
+        );
+        let copy = png.clone();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut data = Vec::new();
+            while data.len() < copy.len() || !data.ends_with(b"--\r\n") {
+                assert!(data.len() < copy.len() + 16384);
+                assert!(stream.read_buf(&mut data).await.unwrap() > 0);
+            }
+            assert!(data.windows(copy.len()).any(|x| x == copy));
+            let headers = String::from_utf8_lossy(&data);
+            assert!(headers.starts_with("POST /botTEST/sendPhoto "));
+            assert!(headers.contains("multipart/form-data; boundary="));
+            assert!(headers.contains("name=\"chat_id\"\r\n\r\n12345"));
+            assert!(headers.contains("name=\"photo\"; filename=\"fluely.png\""));
+            assert!(headers.contains("Content-Type: image/png"));
+            let body = r#"{"ok":true,"result":{"message_id":1}}"#;
+            stream
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+                        body.len(),
+                        body
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+        });
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(4))
+            .build()
+            .unwrap();
+        post_photo(&client, &url, "12345", &png).await.unwrap();
+        server.await.unwrap();
     }
 
     #[tokio::test]

@@ -10,7 +10,7 @@ pub struct ChatPreferencesState(pub Mutex<Option<Value>>);
 fn defaults() -> Value {
     json!({"revision":0,"initialized":false,"system_prompt":"","structured_prompt":"",
         "prompt_id":null,"response_language":"auto","response_length":"auto","audio_mode":"hybrid",
-        "codex_images":true,"codex_model":"","codex_effort":"","agy_model":"","agy_effort":"",
+        "telegram_answer_png":true,"codex_images":true,"codex_model":"","codex_effort":"","agy_model":"","agy_effort":"",
         "mode_prompts":[],"selections":{},"use_chatgpt_subscription":false,"use_google_subscription":false})
 }
 fn load(app: &AppHandle, state: &mut Option<Value>) -> Result<(), String> {
@@ -30,6 +30,7 @@ fn merge(current: &mut Value, patch: Value) -> Result<(), String> {
         if key=="audio_mode" && !matches!(value.as_str(), Some("hybrid" | "direct" | "classic")) {
             return Err("Invalid audio mode".into());
         }
+        if key=="telegram_answer_png" && !value.is_boolean() {return Err("Invalid Telegram image setting".into());}
         if key=="selections" {
             let selections=value.as_object().ok_or("Invalid source selections")?;
             for (kind,selection) in selections {

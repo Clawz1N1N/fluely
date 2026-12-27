@@ -57,6 +57,7 @@ impl ScreenMark {
 pub struct ScreenHud {
     main: String,
     side: String,
+    figure: Option<(String, String)>,
 }
 
 #[derive(Default)]

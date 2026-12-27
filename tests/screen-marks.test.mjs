@@ -1,6 +1,37 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseScreenReply, updateScreenMarks, screenMarkInstructions, captionPlacement } from '../src/lib/overlay/screen-marks.ts';
+import {FLUELY_INSTRUCTIONS} from '../src/lib/overlay/assistant-instructions.ts';
+
+test('the built-in standalone diagram example works without a screen or desktop commands',()=>{
+  const example=FLUELY_INSTRUCTIONS.match(/<fluely-image>.*?<\/fluely-image>/)[0];
+  const reply=parseScreenReply('<main>Plot</main>'+example);
+  assert.equal(reply.text,'<main>Plot</main>');
+  assert.deepEqual(reply.operations,[]);
+  assert.equal(reply.capture,false);
+  assert.deepEqual(reply.illustrations,[{id:'curve',kind:'path',monitor:'primary',x:100,y:100,width:800,height:800,points:[[0,900],[500,400],[1000,0]]}]);
+});
+
+test('illustration operations cannot edit the display and display commands cannot clear illustrations',()=>{
+  const note={op:'upsert',id:'same',kind:'note',monitor:'42',x:10,y:10,width:300,height:200,text:'Diagram'};
+  const reply=parseScreenReply('A<fluely-image>'+JSON.stringify([{op:'clear'},note,{...note,text:'Updated'}])+'</fluely-image>B<fluely-screen>[{"op":"clear"}]</fluely-screen>');
+  assert.equal(reply.text,'AB');
+  assert.deepEqual(reply.operations,[{op:'clear'}]);
+  assert.equal(reply.illustrations.length,1);
+  assert.equal(reply.illustrations[0].text,'Updated');
+  assert.equal(reply.illustrations[0].monitor,'primary');
+});
+
+test('malformed, truncated and unsafe illustrations leave only the normal answer',()=>{
+  const op={op:'upsert',kind:'path',id:'p',x:0,y:0,width:900,height:700,points:[[0,0],[20,0]]};
+  const rejected=[{...op,x:101},{...op,points:[[1,5]]},{...op,op:'run'},{...op,kind:'javascript'}];
+  const image=rows=>'<fluely-image>'+JSON.stringify(rows)+'</fluely-image>';
+  for(const markup of [image(rejected),image([{...op,junk:'x'.repeat(32768)}]),'<fluely-image>broken</fluely-image>','<fluely-image>'+JSON.stringify([op])]){
+    assert.deepEqual(parseScreenReply('Answer'+markup),{text:'Answer',capture:false,operations:[]});
+  }
+  const many=Array.from({length:40},(_,i)=>({...op,id:String(i)}));
+  assert.equal(parseScreenReply(image(many)+image([{...op,id:'extra'}])).illustrations.length,32);
+});
 
 test('free-standing work does not need a captured screen or copy old note contents into instructions',()=>{
   const op={op:'upsert',id:'graph',monitor:'primary',kind:'path',x:90,y:100,width:270,height:300,points:[[0,500],[1000,0]]};

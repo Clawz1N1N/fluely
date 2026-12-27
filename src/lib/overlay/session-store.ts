@@ -2,7 +2,7 @@ import type {HistoryEntry} from './contracts';
 import {t} from '@/lib/i18n';
 
 export interface SessionEvent {
-  id:string;kind:'question'|'answer'|'transcript'|'audio'|'screenshot'|'vision'|'summary'|'file';timestamp:number;text:string;
+  id:string;kind:'question'|'answer'|'transcript'|'audio'|'screenshot'|'vision'|'summary'|'file'|'illustration';timestamp:number;text:string;
   channel?:string;speaker?:string;audio_ref?:string;image_ref?:string;request_id?:number;
   main?:string;side?:string;speak?:string;start?:number;end?:number;
   mode?:'sleep'|'awake';incomplete?:boolean;
@@ -86,8 +86,8 @@ export class SessionCoordinator {
     const saved=await this.ports.append(this.current.id,{id:crypto.randomUUID(),...event},media);
     this.current.events.push(saved);restoreSummary(this.current);this.current.updated_at=Math.max(this.current.updated_at,event.timestamp);this.changed(this.current);return {event:saved,sessionId};
   });}
-  appendTo(sessionId:string,event:Omit<SessionEvent,'id'>):Promise<SessionEvent>{return this.queue(async()=>{
-    const saved=await this.ports.append(sessionId,{id:crypto.randomUUID(),...event});
+  appendTo(sessionId:string,event:Omit<SessionEvent,'id'>,media?:SessionMedia):Promise<SessionEvent>{return this.queue(async()=>{
+    const saved=await this.ports.append(sessionId,{id:crypto.randomUUID(),...event},media);
     if(this.current?.id===sessionId){this.current.events.push(saved);restoreSummary(this.current);this.changed(this.current);}return saved;
   });}
   select(id:string|null):Promise<Session|null>{return this.queue(async()=>{this.current=id?restoreSummary(await this.ports.get(id)):null;this.changed(this.current);return this.current;});}

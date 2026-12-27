@@ -206,6 +206,21 @@ export function getStreamingContent(
   chunk: any,
   defaultPath: string
 ): string | null {
+  const choice=chunk?.choices?.[0];
+  const msg=choice?.delta??choice?.message;
+  const parts=chunk?.candidates?.[0]?.content?.parts??msg?.content;
+  if(Array.isArray(parts)||Array.isArray(msg?.images)){
+    const content=Array.isArray(parts)?parts:[{text:parts}];
+    const combined=[...content,...(Array.isArray(msg?.images)?msg.images:[])].map(part=>{
+      if(!part||part.thought||part.type==='reasoning')return '';
+      const data=part.inlineData??part.inline_data;
+      const url=data?'data:'+(data.mimeType??data.mime_type)+';base64,'+data.data:part.image_url?.url??part.image_url;
+      if(typeof url==='string'&&url.length<=8388640&&/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/i.test(url))
+        return '\n![image]('+url+')\n';
+      return typeof part.text==='string'?part.text:'';
+    }).join('');
+    return combined||null;
+  }
   // A set of possible paths to check for streaming content.
   // Using a Set automatically handles duplicates.
   const possiblePaths = new Set([

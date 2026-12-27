@@ -4,6 +4,7 @@ import {openUrl} from '@tauri-apps/plugin-opener';
 import {Bot,Bookmark,ExternalLink,Send} from 'lucide-react';
 import {useI18n} from '@/lib/i18n';
 import {telegramSetupError} from '@/lib/telegram';
+import {listenChatPreferences,updateChatPreferences} from '@/lib/overlay/chat-preferences';
 import {MirrorError,MirrorSwitch,useTelegramMirrors,type Target} from '@/components/TelegramMirrors';
 import {fieldStyle,primaryButton,secondaryButton,SettingsSection} from './SettingsSection';
 
@@ -185,9 +186,23 @@ function SavedConnection({mirrors}:{mirrors:Mirrors}){
 export function TelegramSettings(){
   const {t}=useI18n();
   const mirrors=useTelegramMirrors();
+  const [png,setPng]=useState<boolean>();
+  const change=useOperation();
+  useEffect(()=>{
+    const off=listenChatPreferences(p=>setPng(p.telegram_answer_png!==false));
+    void off.catch(()=>setPng(undefined));
+    return ()=>{void off.then(stop=>stop()).catch(()=>{});};
+  },[]);
   return <SettingsSection title="Telegram" icon={Send}
     description={t('Each switch copies new messages and AI replies, including on-screen answers, directly from this device to Telegram. Both start off when Fluely opens.')}>
     <MirrorError mirrors={mirrors}/>
+    <label className="flex items-center gap-2 text-sm font-medium">
+      <input type="checkbox" disabled={png===undefined||change.busy} checked={png??false}
+        onChange={e=>{const value=e.target.checked;void change.run(async()=>{await updateChatPreferences({telegram_answer_png:value});});}}/>
+      {t('Also send each reply as an image')}
+    </label>
+    <p className={hint}>{t('Diagrams, formulas and model images are included even when this is off. Input screenshots and files are excluded.')}</p>
+    {change.error&&<p role="alert" className="text-sm text-destructive">{change.error}</p>}
     <BotConnection mirrors={mirrors}/>
     <SavedConnection mirrors={mirrors}/>
   </SettingsSection>;

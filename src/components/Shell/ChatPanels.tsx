@@ -1,6 +1,7 @@
 import {ArrowUpRight, Camera, CheckCheck, LoaderCircle, MessageCircle, Mic, MicOff, Monitor, MonitorOff, Volume2, VolumeX} from 'lucide-react';
 import type {ServiceSnapshot, ShellAction} from '@/lib/overlay/contracts';
 import {memo,useEffect,useLayoutEffect,useRef,useState,useMemo} from 'react';
+import {AnswerImage} from '../AnswerImage';
 import {Markdown} from '@/components/Markdown';
 import {t,useI18n} from '@/lib/i18n';
 import {conversationEntries,transcriptEntries,type ConversationEntry} from './chat-presentation';
@@ -37,6 +38,7 @@ export const ChatPanels=memo(function ChatPanels({snapshot,interactive=false}:{s
         <MessageCircle size={20} className="text-teal-200/80"/>{t('Your questions and answers will appear here.')}
       </div>}
       {conversation.map(entry=>{
+        if(entry.image_ref&&snapshot.session)return <AnswerImage key={entry.id} sessionId={snapshot.session.id} mediaRef={entry.image_ref}/>;
         const isUser=entry.role==='user';
         return <article key={entry.id} className={isUser?'chat-question':'chat-answer'}>
           <header className="mb-1 flex items-center gap-2 text-[11px]">

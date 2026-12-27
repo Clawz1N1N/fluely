@@ -1,4 +1,5 @@
 import { INITIAL_SERVICE_STATE, type ActionRequest, type ServiceSnapshot, type ShellSettings, type SpeechState, type UiMode } from './contracts';
+import {archiveImages,splitAnswerMedia} from './answer-media';
 import { StructuredParser } from './structured';
 import type { ProviderStatus } from './provider-types';
 import type { SpeechSettings } from './speech-controller';
@@ -89,7 +90,8 @@ export class ServiceController {
   private marks: ScreenMark[] = [];
   private screenModeRevision = 0;
   private knownMonitors = new Set<string>();
-  private hud:{main:string;side:string}|null=null;
+  private figure?:[string,string];
+  private hud:{main:string;side:string;figure?:[string,string]}|null=null;
   private timer?:ReturnType<typeof setTimeout>;
   private timerPeriod=0;
   private cycle?:Promise<void>;
@@ -114,9 +116,10 @@ export class ServiceController {
     if(this.broadcastTimer){clearTimeout(this.broadcastTimer);this.broadcastTimer=undefined;}
     this.snapshot.revision++;
     const state=structuredClone(this.snapshot);
+    const figure=state.screenMarksEnabled?this.figure:undefined;
     const hud=state.screenTextEnabled&&!state.sleeping
-      ?{main:state.main||(!state.side?state.speak:''),side:state.side}:null;
-    if(hud?.main!==this.hud?.main||hud?.side!==this.hud?.side){
+      ?{main:state.main||(!state.side?state.speak:''),side:state.side,figure}:null;
+    if(hud?.main!==this.hud?.main||hud?.side!==this.hud?.side||hud?.figure?.[1]!==this.hud?.figure?.[1]){
       this.hud=hud;
       void this.ports.invoke('set_screen_hud',{hud}).catch(error=>this.setError(error));
     }
@@ -551,7 +554,7 @@ export class ServiceController {
   }
   private async clearScreenMarks():Promise<void>{
     this.screenModeRevision++;
-    this.marks=[];
+    this.marks=[];this.figure=undefined;
     this.knownMonitors.clear();
     await this.ports.invoke('set_screen_marks',{marks:[]});
   }
@@ -604,6 +607,7 @@ export class ServiceController {
       const clips:PendingClip[]=[];
       if(sleeping)input.audio=[];
       this.snapshot.audioFallback=false;
+      this.figure=undefined;
       this.snapshot.busy=true;this.snapshot.error=null;this.snapshot.requestId=String(batch.request_id);
       this.snapshot.requestError=null;
       this.snapshot.clientIds=batch.client_ids??[];
@@ -618,7 +622,7 @@ export class ServiceController {
       const guardCommands=!sleeping;
       let commandTail='',hidden=false;
       let answerArchived=false;
-      let showedMarks=false;
+      let showedMarks=false,drawings:ScreenMark[]=[],images:string[]=[];
       const detector=new AlarmCodeDetector(settings.alarm_code);
       let alarmFired=false;
       try {
@@ -675,13 +679,13 @@ export class ServiceController {
             // prefixes across chunks. Never render or narrate drawing JSON.
             if(hidden)continue;
             visible=commandTail+chunk;commandTail='';
-            const start=visible.search(/<fluely-(?:screen>|capture\s*\/)/i);
+            const start=visible.search(/<fluely-(?:screen>|image>|capture\s*\/)|!\[/i);
             if(start>=0){visible=visible.slice(0,start);hidden=true;}
             else{
-              const pos=visible.lastIndexOf('<');
+              const pos=Math.max(visible.lastIndexOf('<'),visible.endsWith('!')?visible.length-1:-1);
               if(pos>=0){
                 const suffix=visible.slice(pos).toLowerCase();
-                if('<fluely-screen>'.startsWith(suffix)||'<fluely-capture/>'.startsWith(suffix)||/^<fluely-capture\s*$/.test(suffix)){
+                if(suffix==='!'||'<fluely-image>'.startsWith(suffix)||'<fluely-screen>'.startsWith(suffix)||'<fluely-capture/>'.startsWith(suffix)||/^<fluely-capture\s*$/.test(suffix)){
                   commandTail=visible.slice(pos);visible=visible.slice(0,pos);
                 }
               }
@@ -709,12 +713,14 @@ export class ServiceController {
             raw='';commandTail='';hidden=false;parser=new StructuredParser();continue;
           }
           if(result.capture)throw new Error('Screen capture is not available for this reply.');
-          raw=result.text;
-          if(!raw&&!result.operations.length)throw new Error('The model returned no answer or valid screen annotations.');
+          ({text:raw,images}=splitAnswerMedia(result.text));
+          drawings=result.illustrations??[];
+          if(!raw&&!result.operations.length&&!drawings.length&&!images.length)throw new Error('The model returned no answer or valid screen annotations.');
           if(screenMode&&this.snapshot.screenMarksEnabled&&screenRevision===this.screenModeRevision){
             const monitors=new Set([...this.knownMonitors,...input.frames.map(frame=>frame.monitor).filter(id=>/^\d+$/.test(id))]);
             const marks=updateScreenMarks(this.marks,result.operations,monitors);
             if(result.operations.length){
+              if(!drawings.length)drawings=updateScreenMarks([],result.operations,monitors);
               await this.ports.invoke('set_screen_marks',{marks});
               if(screenRevision===this.screenModeRevision){this.marks=marks;showedMarks=marks.length>0||result.operations.some(operation=>operation.op==='clear'||operation.op==='delete');}
               else await this.ports.invoke('set_screen_marks',{marks:this.marks});
@@ -741,11 +747,16 @@ export class ServiceController {
           if(sleeping){this.sleepHistory=history.slice(-20);if(batch.client_ids?.length)this.snapshot.requestError='Ordinary actions are unavailable during Sleep mode.';}
           else{
             this.snapshot.history=history;
+            if(this.sessions){
+              const figure=await archiveImages(this.sessions,cmd=>this.ports.invoke(cmd),
+                [this.snapshot.main,this.snapshot.side,this.snapshot.speak],drawings,images,signal,batch.request_id).catch(e=>{this.setError(e);return undefined;});
+              if(!signal.aborted&&screenRevision===this.screenModeRevision&&!showedMarks)this.figure=figure;
+            }
             if(!showedMarks&&!this.snapshot.screenTextEnabled)this.snapshot.answerVisible=await this.ports.invoke('present_answer_window')!==false;
           }
         }
       }catch(error){
-        if(guardCommands)raw=parseScreenReply(raw).text;
+        if(guardCommands)raw=splitAnswerMedia(parseScreenReply(raw).text).text;
         if(raw&&!answerArchived)await this.saveEvent({kind:'answer',timestamp:Date.now(),text:raw,main:this.snapshot.main,side:this.snapshot.side,speak:this.snapshot.speak,request_id:batch.request_id,mode:sleeping?'sleep':'awake',incomplete:true}).catch(storageError=>this.setError(storageError));
         if(this.alive){this.snapshot.requestError=error instanceof Error?error.message:String(error);if(!signal.aborted&&!deliveredDuringTransition&&epoch===this.modeEpoch)this.setError(error);if(!this.snapshot.sleeping&&!this.snapshot.screenTextEnabled&&!deliveredDuringTransition&&epoch===this.modeEpoch)this.snapshot.answerVisible=await this.ports.invoke('present_answer_window')!==false;}
       }

@@ -80,9 +80,16 @@ mod tests {
         assert_eq!(profile_argument(&["fluely.exe".into(),"--fluely-profile".into(),path.clone().into_os_string()]).unwrap(),Some(path.into_os_string()));
     }
     fn directory() -> PathBuf {
-        let path = std::env::temp_dir().join(format!("fluely-profile-test-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
-        std::fs::create_dir_all(&path).unwrap();
-        path
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        loop {
+            let path = std::env::temp_dir().join(format!("fluely-profile-test-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+            match std::fs::create_dir(&path) {
+                Ok(()) => return path,
+                Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("Create test profile: {e}"),
+            }
+        }
     }
     #[test]
     fn standalone_executable_uses_adjacent_profile_without_appdata() {

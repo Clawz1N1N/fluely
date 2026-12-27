@@ -305,6 +305,7 @@ fn run_desktop() {
             telegram::telegram_pair_start,
             telegram::telegram_pair_check,
             telegram::telegram_mirror_status,
+            telegram::telegram_mirror_active,
             telegram::telegram_set_mirror,
             telegram_saved::telegram_saved_status,
             telegram_saved::telegram_saved_login,

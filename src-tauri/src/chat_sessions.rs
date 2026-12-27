@@ -75,6 +75,7 @@ pub struct Media {
     pub mime: String,
     pub base64: String,
 }
+enum Insert { Replay, New, Png(Vec<u8>) }
 struct Store {
     pool: SqlitePool,
     root: PathBuf,
@@ -290,12 +291,12 @@ impl Store {
         id: &str,
         mut event: SessionEvent,
         media: Option<Media>,
-    ) -> Result<(SessionEvent,bool), String> {
+    ) -> Result<(SessionEvent, Insert), String> {
         identifier(id)?;
         identifier(&event.id)?;
         if !matches!(
             event.kind.as_str(),
-            "question" | "answer" | "transcript" | "audio" | "screenshot" | "vision" | "summary" | "file"
+            "question" | "answer" | "transcript" | "audio" | "screenshot" | "vision" | "summary" | "file" | "illustration"
         ) || event.timestamp < 0
         {
             return Err("Invalid chat event".into());
@@ -310,7 +311,7 @@ impl Store {
             if row.get::<String, _>("session_id") != id {
                 return Err("Chat event belongs to another session".into());
             }
-            return serde_json::from_str(&row.get::<String, _>("payload")).map(|event|(event,false)).map_err(error);
+            return serde_json::from_str(&row.get::<String, _>("payload")).map(|event|(event,Insert::Replay)).map_err(error);
         }
         if sqlx::query("SELECT id FROM sessions WHERE id=?")
             .bind(id)
@@ -329,6 +330,10 @@ impl Store {
             return Err("Invalid chat media reference".into());
         }
         let mut created = None;
+        let mut delivery=Insert::New;
+        if event.kind=="illustration" && (media.as_ref().is_none_or(|m|m.mime!="image/png"||m.base64.len()>8*1024*1024)||event.image_ref.is_some()){
+            return Err("Expected a generated PNG".into());
+        }
         if let Some(media) = media {
             if media.base64.len() > 90 * 1024 * 1024 {
                 return Err("Chat media exceeds 64 MiB".into());
@@ -336,6 +341,13 @@ impl Store {
             let bytes = STANDARD.decode(&media.base64).map_err(error)?;
             let extension = match media.mime.as_str() {
                 _ if event.kind=="file" => "bin",
+                "image/png" if event.kind=="illustration"=>{
+                    crate::telegram_saved::validate_photo(&bytes)?;
+                    let (width,height)=image::ImageReader::with_format(std::io::Cursor::new(&bytes),image::ImageFormat::Png)
+                        .into_dimensions().map_err(error)?;
+                    if width==0||height==0||width.saturating_add(height)>10000||width.saturating_mul(height)>16_000_000{return Err("Invalid PNG dimensions".into())}
+                    "png"
+                }
                 "image/png" if event.kind=="screenshot"&&bytes.starts_with(b"\x89PNG\r\n\x1a\n")=>"png",
                 "image/gif" if event.kind=="screenshot"&&bytes.starts_with(b"GIF8")=>"gif",
                 "image/webp" if event.kind=="screenshot"&&bytes.starts_with(b"RIFF")&&bytes.get(8..12)==Some(b"WEBP".as_slice())=>"webp",
@@ -367,6 +379,7 @@ impl Store {
                 return Err(error(e));
             }
             file.sync_all().await.map_err(error)?;
+            if event.kind=="illustration"{delivery=Insert::Png(bytes);}
             created = Some(path);
             if extension == "wav" {
                 event.audio_ref = Some(reference);
@@ -408,7 +421,7 @@ impl Store {
             }
             return Err(e);
         }
-        Ok((event,true))
+        Ok((event,delivery))
     }
     async fn list(&self, query: &str) -> Result<Vec<SessionSummary>, String> {
         if query.len() > 4096 {
@@ -585,7 +598,11 @@ pub async fn append_chat_session_event(
         .unwrap()
         .append(&session_id, event, media)
         .await?;
-    if inserted { crate::telegram::mirror(&app,&event); }
+    match inserted {
+        Insert::Replay=>{},
+        Insert::New=>crate::telegram::mirror(&app,&event,None),
+        Insert::Png(bytes)=>crate::telegram::mirror(&app,&event,Some(bytes)),
+    }
     changed(&app, &session_id, false);
     Ok(event)
 }
@@ -696,12 +713,12 @@ mod tests {
         transcript.audio_ref = audio.audio_ref.clone();
         transcript.start = Some(0.5);
         store.append("chat-1", transcript, None).await.unwrap();
-        assert!(inserted);
+        assert!(matches!(inserted,Insert::New));
         let (same,replayed_insert) = store
             .append("chat-1", event("audio-1", "audio", ""), None)
             .await
             .unwrap();
-        assert!(!replayed_insert);
+        assert!(matches!(replayed_insert,Insert::Replay));
         assert_eq!(same.audio_ref, audio.audio_ref);
         assert_eq!(store.list("hello archive").await.unwrap()[0].event_count, 2);
         assert_eq!(store.list("%_").await.unwrap().len(), 0);
@@ -710,6 +727,16 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(STANDARD.decode(media.base64).unwrap(), wav);
+        let mut png=std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(64,64).write_to(&mut png,image::ImageFormat::Png).unwrap();
+        let bytes=png.into_inner();
+        let item=event("chart-1","illustration","");
+        let (picture,first)=store.append("chat-1",item,Some(Media{mime:"image/png".into(),base64:STANDARD.encode(&bytes)})).await.unwrap();
+        assert!(matches!(first,Insert::Png(p) if p==bytes));
+        let loaded=store.read("chat-1",picture.image_ref.as_ref().unwrap()).await.unwrap();
+        assert_eq!(STANDARD.decode(loaded.base64).unwrap(),bytes);
+        let (_,retry)=store.append("chat-1",picture,None).await.unwrap();
+        assert!(matches!(retry,Insert::Replay));
         store.pool.close().await;
         drop(store);
         let reopened = Store::open(&root).await.unwrap();

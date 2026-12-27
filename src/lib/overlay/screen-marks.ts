@@ -1,4 +1,6 @@
+import {mathDiagram,type MathDiagram} from './math-diagrams';
 export interface ScreenMark {
+  diagram?:MathDiagram;
   id: string;
   monitor: string;
   kind: 'note' | 'box' | 'ellipse' | 'arrow' | 'line' | 'path';
@@ -12,19 +14,20 @@ export interface ScreenMark {
 
 type Operation = ({ op: 'upsert' } & ScreenMark) | { op: 'delete'; id: string } | { op: 'clear' };
 const MAX_MARKS = 32;
-const block = /<fluely-screen>([\s\S]*?)<\/fluely-screen>/gi;
+const block = /<fluely-(screen|image)>([\s\S]*?)(<\/fluely-\1>|$)/gi;
 const idFormat = /^[a-z0-9_-]{1,40}$/i;
 
 const coordinate = (value: unknown): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 1000;
 
-function parseOperation(value: unknown): Operation | null {
+function parseOperation(value: unknown, illustration = false): Operation | null {
   if (!value || typeof value !== 'object') return null;
   const op = value as Record<string, unknown>;
   if (op.op === 'clear') return { op: 'clear' };
   if (typeof op.id !== 'string' || !idFormat.test(op.id)) return null;
   if (op.op === 'delete') return { op: 'delete', id: op.id };
-  const { id, x, y, width, height, kind, monitor, text, points } = op;
+  const { id, x, y, width, height, kind, text, points } = op;
+  const monitor = illustration ? 'primary' : op.monitor;
   if (op.op !== 'upsert' || typeof monitor !== 'string' || !/^(?:primary|\d{1,10})$/.test(monitor) ||
     (kind !== 'note' && kind !== 'box' && kind !== 'ellipse' && kind !== 'arrow' && kind !== 'line' && kind !== 'path') ||
     !coordinate(x) || !coordinate(y) || !coordinate(width) || !coordinate(height) ||
@@ -39,22 +42,36 @@ function parseOperation(value: unknown): Operation | null {
     ...(drawPoints&&points?{points:points as Array<[number,number]>}:{})};
 }
 
-export function parseScreenReply(raw: string) {
+export function parseScreenReply(raw: string): {
+  capture:boolean; operations:Operation[]; text:string; illustrations?:ScreenMark[];
+} {
   const capture = /^(?:<main>\s*)?<fluely-capture\s*\/>(?:\s*<\/main>)?$/i.test(raw.trim());
   const operations: Operation[] = [];
-  const text = raw.replace(block, (_match, json: string) => {
-    if (json.length <= 32_768) {
+  const drawing: Operation[] = [];
+  const formulas:ScreenMark[]=[];
+  const text = raw.replace(block, (_match, kind:string, json:string, closing:string) => {
+    const illustration = kind.toLowerCase() === 'image';
+    const target = illustration ? drawing : operations;
+    if (closing && json.length <= 32_768 && target.length < MAX_MARKS) {
       try {
         const values: unknown = JSON.parse(json);
         if (Array.isArray(values)) for (const value of values.slice(0, MAX_MARKS)) {
-          const operation = parseOperation(value);
-          if (operation && operations.length < MAX_MARKS) operations.push(operation);
+          if(illustration&&formulas.length<6){
+            const diagram=mathDiagram(value);
+            if(diagram){
+              formulas.push({diagram,id:'diagram-'+formulas.length,kind:'note',monitor:'primary',x:0,y:0,width:1000,height:1000});
+              continue;
+            }
+          }
+          const operation = parseOperation(value, illustration);
+          if (operation && target.length < MAX_MARKS) target.push(operation);
         }
       } catch { /* keep the normal chat answer available when a command is malformed */ }
     }
     return '';
-  }).replace(/<fluely-screen>[\s\S]*$/i, '').replace(/<fluely-capture\s*\/>/gi, '').trim();
-  return { capture, operations, text };
+  }).replace(/<fluely-capture\s*\/>/gi, '').trim();
+  const illustrations = [...formulas,...updateScreenMarks([],drawing,new Set())].slice(0,MAX_MARKS);
+  return { capture, operations, text, ...(illustrations.length ? { illustrations } : {}) };
 }
 
 export function updateScreenMarks(existing: ScreenMark[], operations: unknown[], monitors: ReadonlySet<string>) {

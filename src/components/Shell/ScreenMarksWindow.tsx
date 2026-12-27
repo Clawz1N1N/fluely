@@ -2,10 +2,11 @@ import {memo,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {getCurrentWindow} from '@tauri-apps/api/window';
 import {Markdown} from '@/components/Markdown';
+import {AnswerImage} from '../AnswerImage';
 import {captionPlacement,type ScreenMark} from '@/lib/overlay/screen-marks';
 import './screen-hud.css';
 
-type Hud={main:string;side:string};
+type Hud={main:string;side:string;figure?:[string,string]};
 
 function useOverlayValue<T>(eventName:string,command:string,initial:T) {
   const [value,setValue]=useState(initial);
@@ -44,6 +45,9 @@ export function ScreenMarksWindow() {
   const {left,top,width,height,clip}=placement;
   return <div aria-hidden className="pointer-events-none fixed inset-0 overflow-hidden select-none">
     <Drawings marks={marks} clip={!!text&&clip}/>
+    {hud?.figure&&!marks.length&&<div className="absolute left-1/2 top-[2vh] w-[48vmin] -translate-x-1/2 [&_img]:mx-auto [&_img]:max-h-[48vh] [&_img]:object-contain">
+      <AnswerImage key={hud.figure[1]} sessionId={hud.figure[0]} mediaRef={hud.figure[1]}/>
+    </div>}
     {text&&<div ref={pane} className="screen-caption absolute overflow-hidden" style={{
       left:left/10+'%',top:top/10+'%',width:width/10+'%',height:height/10+'%',
     }}><div><Markdown passive>{text}</Markdown></div></div>}

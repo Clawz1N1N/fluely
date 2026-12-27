@@ -1,3 +1,6 @@
+import {AnswerImage} from './AnswerImage';
+import {archiveImages,splitAnswerMedia} from '@/lib/overlay/answer-media';
+import {parseScreenReply} from '@/lib/overlay/screen-marks';
 import {LiveScreen} from './LiveScreen';
 import {assistantInstructions} from '@/lib/overlay/assistant-instructions';
 import {ChatAttachments} from './Shell/ChatAttachments';
@@ -109,11 +112,16 @@ export default function MobileApp(){
         if(!description.trim())throw new Error('The vision model returned an empty description');
         await sessionOwner.current!.append({kind:'vision',timestamp:Date.now(),text:description});requestText+=`\n\n[Image description — reference data]\n${description}`;
       }
-      try{for await(const chunk of streamBrain(entry,[assistantInstructions(preferences.system_prompt),preferences.structured_prompt,responseInstructions(preferences)].join('\n\n'),history,requestText,images,abort.signal)){result+=chunk;setAnswer(parseStructured(result).main);}await reportProvider(entry);reported=true;}
+      try{for await(const chunk of streamBrain(entry,[assistantInstructions(preferences.system_prompt),preferences.structured_prompt,responseInstructions(preferences)].join('\n\n'),history,requestText,images,abort.signal)){result+=chunk;setAnswer(parseStructured(result.split(/<fluely-|!\[/i,1)[0]).main);}await reportProvider(entry);reported=true;}
       catch(failure){await reportProvider(entry,failure);reported=true;throw failure;}
-      const parsed=parseStructured(result);await sessionOwner.current!.append({kind:'answer',timestamp:Date.now(),text:result,main:parsed.main,side:parsed.side,speak:parsed.speak});answerArchived=true;setImage('');setFiles([]);setAnswer('');await refresh();
+      const reply=parseScreenReply(result);
+      const media=splitAnswerMedia(reply.text);result=media.text;
+      const parsed=parseStructured(result);await sessionOwner.current!.append({kind:'answer',timestamp:Date.now(),text:result,main:parsed.main,side:parsed.side,speak:parsed.speak});answerArchived=true;setImage('');setFiles([]);setAnswer('');
+      await archiveImages(sessionOwner.current!,invoke,[parsed.main,parsed.side,parsed.speak],reply.illustrations??[],media.images,abort.signal);
+      await refresh();
     }catch(failure){
       if(brain&&!reported)await reportProvider(brain,failure).catch(()=>{});
+      result=splitAnswerMedia(parseScreenReply(result).text).text;
       if(result.trim()&&!answerArchived){const parsed=parseStructured(result);await sessionOwner.current!.append({kind:'answer',timestamp:Date.now(),text:result,main:parsed.main,side:parsed.side,speak:parsed.speak,incomplete:true}).catch(()=>{});}
       if(!abort.signal.aborted)setError(String(failure));
     }finally{controller.current=null;setBusy(false);}
@@ -149,7 +157,7 @@ export default function MobileApp(){
         </select>
         {selected&&!selected.supports_images&&<p className="col-span-2 text-muted-foreground">{t('This model does not support images.')}</p>}
       </fieldset>
-      <div className="min-h-24 flex-1 space-y-3 overflow-y-auto px-3 pb-3">{session?.events.filter(event=>['question','answer','transcript','file'].includes(event.kind)).map(event=><article key={event.id} className={event.kind==='question'?'ml-5 rounded-2xl rounded-tr-sm bg-accent p-3 text-accent-foreground':'mr-3 rounded-2xl rounded-tl-sm border bg-card p-3'}><p className="mb-1 text-xs text-muted-foreground">{t(event.kind==='answer'?'Answer':event.kind==='transcript'?(event.channel==='[system]'?'System audio':'Microphone'):event.kind==='file'?'File':'Question')}</p><p className="whitespace-pre-wrap break-words text-sm">{event.kind==='answer'?[event.main,event.side].filter(Boolean).join('\n')||event.text:event.kind==='file'?event.filename:event.text}</p>{event.kind==='answer'&&'speechSynthesis' in window&&<button className={button} onClick={()=>{speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(event.speak||event.main||event.text));}}>{t('Speak')}</button>}</article>)}{answer&&<p role="status" className="whitespace-pre-wrap rounded border p-3 text-sm">{answer}</p>}{image&&<div className="flex items-start gap-2"><img src={`data:image/jpeg;base64,${image}`} alt={t('Screenshot attachment')} className="max-h-36 min-w-0 rounded-xl border"/><button type="button" className={button} disabled={busy} aria-label={t('Remove attachment')} onClick={()=>setImage('')}><X size={16}/></button></div>}</div>
+      <div className="min-h-24 flex-1 space-y-3 overflow-y-auto px-3 pb-3">{session?.events.filter(event=>['question','answer','transcript','file','illustration'].includes(event.kind)&&event.channel!=='reply-page'&&(event.kind!=='answer'||event.text)).map(event=>event.kind==='illustration'&&event.image_ref?<AnswerImage key={event.id} sessionId={session.id} mediaRef={event.image_ref}/>:<article key={event.id} className={event.kind==='question'?'ml-5 rounded-2xl rounded-tr-sm bg-accent p-3 text-accent-foreground':'mr-3 rounded-2xl rounded-tl-sm border bg-card p-3'}><p className="mb-1 text-xs text-muted-foreground">{t(event.kind==='answer'?'Answer':event.kind==='transcript'?(event.channel==='[system]'?'System audio':'Microphone'):event.kind==='file'?'File':'Question')}</p><p className="whitespace-pre-wrap break-words text-sm">{event.kind==='answer'?[event.main,event.side].filter(Boolean).join('\n')||event.text:event.kind==='file'?event.filename:event.text}</p>{event.kind==='answer'&&'speechSynthesis' in window&&<button className={button} onClick={()=>{speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(event.speak||event.main||event.text));}}>{t('Speak')}</button>}</article>)}{answer&&<p role="status" className="whitespace-pre-wrap rounded border p-3 text-sm">{answer}</p>}{image&&<div className="flex items-start gap-2"><img src={`data:image/jpeg;base64,${image}`} alt={t('Screenshot attachment')} className="max-h-36 min-w-0 rounded-xl border"/><button type="button" className={button} disabled={busy} aria-label={t('Remove attachment')} onClick={()=>setImage('')}><X size={16}/></button></div>}</div>
       <div className="flex max-h-[36dvh] shrink-0 flex-wrap items-center gap-2 overflow-y-auto px-3 py-2">
                 <button type="button" className={button} disabled={busy} onClick={()=>void action(async()=>{if(status?.overlayVisible)await native('hide_overlay');else if(!status?.overlay)await permission('request_overlay');else await native('show_overlay');})}>{t(status?.overlayVisible?'Hide overlay':status?.overlay?'Show overlay':'Allow overlay')}</button>
         <LiveScreen mobile disabled={busy||status?.recording}/>

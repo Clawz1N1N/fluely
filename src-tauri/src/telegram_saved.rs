@@ -377,6 +377,53 @@ fn message(text: &str, random_id: i64) -> tl::functions::messages::SendMessage {
         rich_message: None,
     }
 }
+fn photo(file: tl::enums::InputFile, random_id: i64) -> tl::functions::messages::SendMedia {
+    tl::functions::messages::SendMedia {
+        peer: tl::enums::InputPeer::PeerSelf,
+        media: tl::types::InputMediaUploadedPhoto {
+            file,
+            spoiler: false,
+            stickers: None,
+            ttl_seconds: None,
+            live_photo: false,
+            video: None,
+        }
+        .into(),
+        message: String::new(),
+        random_id,
+        silent: true,
+        background: false,
+        clear_draft: false,
+        reply_to: None,
+        reply_markup: None,
+        entities: None,
+        schedule_date: None,
+        schedule_repeat_period: None,
+        send_as: None,
+        noforwards: false,
+        update_stickersets_order: false,
+        invert_media: false,
+        quick_reply_shortcut: None,
+        effect: None,
+        allow_paid_floodskip: false,
+        allow_paid_stars: None,
+        suggested_post: None,
+    }
+}
+
+enum Payload<'a> {
+    Text(&'a str),
+    Photo(&'a [u8]),
+}
+
+fn random_id() -> Result<i64, String> {
+    let mut bytes = [0; 8];
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| "network")?;
+    Ok(i64::from_le_bytes(bytes))
+}
+
 pub(crate) async fn send(
     app: &AppHandle,
     text: &str,
@@ -385,6 +432,30 @@ pub(crate) async fn send(
     if text.trim().is_empty() || text.encode_utf16().count() > 65536 {
         return Err("size".into());
     }
+    deliver(app, Payload::Text(text), expected_account).await
+}
+
+pub(crate) fn validate_photo(png: &[u8]) -> Result<(), String> {
+    if png.len() > 6 * 1024 * 1024 || !png.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") {
+        return Err("size".into());
+    }
+    Ok(())
+}
+
+pub(crate) async fn send_photo(
+    app: &AppHandle,
+    png: &[u8],
+    expected_account: &str,
+) -> Result<(), String> {
+    validate_photo(png)?;
+    deliver(app, Payload::Photo(png), expected_account).await
+}
+
+async fn deliver(
+    app: &AppHandle,
+    payload: Payload<'_>,
+    expected_account: &str,
+) -> Result<(), String> {
     let mut slot = LIVE.lock().await;
     let record = read(app)?.ok_or("changed")?;
     if record.uid.to_string() != expected_account {
@@ -409,19 +480,34 @@ pub(crate) async fn send(
             hold(&mut slot, live);
         }
         let live = slot.as_mut().ok_or("auth")?;
-        for (i, part) in crate::telegram::chunks(text).into_iter().enumerate() {
-            if i > 0 {
-                sleep(Duration::from_millis(1100)).await;
+        match payload {
+            Payload::Text(text) => {
+                for (i, part) in crate::telegram::chunks(text).into_iter().enumerate() {
+                    if i > 0 {
+                        sleep(Duration::from_millis(1100)).await;
+                    }
+                    bounded(live.client.invoke(&message(part, random_id()?))).await?;
+                }
             }
-            let mut bytes = [0; 8];
-            SystemRandom::new()
-                .fill(&mut bytes)
-                .map_err(|_| "network")?;
-            bounded(
-                live.client
-                    .invoke(&message(part, i64::from_le_bytes(bytes))),
-            )
-            .await?;
+            Payload::Photo(mut png) => {
+                let size = png.len();
+                let upload = live
+                    .client
+                    .upload_stream(&mut png, size, "Fluely.png".into());
+                let uploaded = timeout(LIMIT, upload)
+                    .await
+                    .map_err(|_| "network")?
+                    .map_err(|error| {
+                        match error
+                            .into_inner()
+                            .and_then(|inner| inner.downcast::<InvocationError>().ok())
+                        {
+                            Some(error) => rpc(*error),
+                            None => "network".into(),
+                        }
+                    })?;
+                bounded(live.client.invoke(&photo(uploaded.raw, random_id()?))).await?;
+            }
         }
         live.touched = Instant::now();
         Ok(())
@@ -439,6 +525,37 @@ pub(crate) async fn send(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn saved_photo_is_uploaded_media_for_self_without_caption_or_fees() {
+        let file: tl::enums::InputFile = tl::types::InputFile {
+            id: 47,
+            parts: 1,
+            name: "Fluely.png".into(),
+            md5_checksum: String::new(),
+        }
+        .into();
+        let req = photo(file.clone(), 712);
+        assert!(matches!(req.peer, tl::enums::InputPeer::PeerSelf));
+        assert!(
+            matches!(req.media,tl::enums::InputMedia::UploadedPhoto(image) if image.file==file && image.ttl_seconds.is_none())
+        );
+        assert!(
+            req.message.is_empty()
+                && !req.clear_draft
+                && !req.allow_paid_floodskip
+                && req.allow_paid_stars.is_none()
+        );
+        assert_eq!(req.random_id, 712);
+    }
+    #[test]
+    fn saved_photo_size_and_format_checked_before_upload() {
+        assert!(validate_photo(b"not a PNG").is_err());
+        let mut data = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        data.resize(6 * 1024 * 1024, 0);
+        assert!(validate_photo(&data).is_ok());
+        data.push(0);
+        assert!(validate_photo(&data).is_err());
+    }
     #[test]
     fn saved_address_is_private_and_never_billable() {
         let req = message("Hello 🌎", 123);

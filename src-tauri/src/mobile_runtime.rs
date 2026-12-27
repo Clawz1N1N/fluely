@@ -26,6 +26,7 @@ pub fn run() {
             crate::telegram::telegram_pair_start,
             crate::telegram::telegram_pair_check,
             crate::telegram::telegram_mirror_status,
+            crate::telegram::telegram_mirror_active,
             crate::telegram::telegram_set_mirror,
             crate::telegram_saved::telegram_saved_status,
             crate::telegram_saved::telegram_saved_login,

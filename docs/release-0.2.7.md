@@ -8,6 +8,12 @@ Turn on the destinations you want for the current session. Fluely mirrors new ch
 
 The integration runs on the device and connects to Telegram directly. You do not need a separate host or a paid broadcast service. Delivery requires an internet connection and is subject to Telegram limits. Keep bot tokens, Telegram login codes and two-step verification passwords private.
 
+## Illustrated answers
+
+Fluely renders diagrams, math and embedded model images locally. Both Telegram destinations can send pictures alongside reply text. Under Telegram settings, turn off **Also send each reply as an image** to skip images of plain prose. Input screenshots and documents are excluded. The model can still quote them in a reply.
+
+Try a mapping diagram, a function with a discontinuity, long division using Euclid’s algorithm, or matrix row addition. The chat archive retains the original PNG files. Photo delivery uses Telegram’s normal compression and rate limits.
+
 ## Desktop audio and subscriptions
 
 - **Hybrid** is the default. Fluely sends audio to a compatible Codex or Antigravity model and prepares a transcript in parallel. If the model fails or takes too long to begin replying, Fluely retries once with the transcript. Set up speech recognition to enable this backup. A retry can consume additional quota.

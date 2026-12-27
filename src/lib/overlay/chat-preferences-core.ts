@@ -10,6 +10,7 @@ export interface ChatPreferences {
   response_language:string;response_length:string;mode_prompts:ModePrompt[];
   selections:Partial<Record<ProviderKind,ModelSelection>>;
   audio_mode:AudioMode;
+  telegram_answer_png?:boolean;
   use_chatgpt_subscription?: boolean;
   use_google_subscription?: boolean;
   codex_images?:boolean; codex_model?:string; codex_effort?:string;
