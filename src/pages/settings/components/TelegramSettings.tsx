@@ -1,4 +1,4 @@
-import {useState,type ReactNode} from 'react';
+import {useEffect,useState,type ReactNode} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {openUrl} from '@tauri-apps/plugin-opener';
 import {Bot,Bookmark,ExternalLink,Send} from 'lucide-react';
@@ -53,7 +53,15 @@ function BotConnection({mirrors}:{mirrors:Mirrors}){
   const [token,setToken]=useState(''),[chat,setChat]=useState('');
   const [manual,setManual]=useState(false),[pair,setPair]=useState<Pair>();
   const operation=useOperation();
-  const linked=mirrors.status?.bot;
+  const [legacy,setLegacy]=useState<string|null>(null);
+  const linked=mirrors.status?.bot||legacy;
+  useEffect(()=>{
+    let active=true;
+    setLegacy(null);
+    if(mirrors.status&&!mirrors.status.bot)void invoke<string|null>('telegram_destination')
+      .then(chat=>{if(active)setLegacy(chat);}).catch(()=>{});
+    return()=>{active=false;};
+  },[mirrors.status]);
   const busy=operation.busy||mirrors.changing||!mirrors.status;
   const submit=async()=>{
     if(pair){
@@ -82,6 +90,7 @@ function BotConnection({mirrors}:{mirrors:Mirrors}){
   return <Connection target="bot" mirrors={mirrors} operation={operation}>
     <form autoComplete="off" onSubmit={e=>{e.preventDefault();if(!busy)void operation.run(submit);}}>
       <fieldset disabled={busy} className="min-w-0 space-y-3">
+        {legacy&&<p className={hint}>{t('Verify the saved chat {chat} before enabling automatic delivery. Choose Enter chat ID and save again.',{chat:legacy})}</p>}
         {pair?<p className={hint}>{t('Press Start in {bot}, then check the link here within five minutes.',{bot:'@'+pair.username.replace(/^@/,'')})}</p>:<>
           <p className={hint}>{t('Create a bot with /newbot in @BotFather. Paste the token and open the bot on your device.')}</p>
           <div className={manual?'grid gap-3 @lg:grid-cols-2':''}>

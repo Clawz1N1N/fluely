@@ -6,6 +6,7 @@ export const catalog: Record<string, Translations> = Object.create(null);
 // English and Ukrainian sources are aliases so older UI components share one catalog.
 const rows = String.raw`
 Telegram bot|Бот Telegram|Бот Telegram
+Verify the saved chat {chat} before enabling automatic delivery. Choose Enter chat ID and save again.|Підтвердьте збережений чат {chat} перед увімкненням автоматичного надсилання. Натисніть «Ввести ID чату» та збережіть знову.|Подтвердите сохранённый чат {chat} перед включением автоматической отправки. Нажмите «Ввести ID чата» и сохраните снова.
 Saved Messages|Обране|Избранное
 Mirror to Telegram bot|Дублювати в чат бота|Дублировать в чат бота
 Mirror to Saved Messages|Дублювати в «Обране»|Дублировать в «Избранное»
@@ -60,8 +61,8 @@ Copy text|Копіювати текст|Скопировать текст
 Unable to open Telegram.|Не вдалося відкрити Telegram.|Не удалось открыть Telegram.
 Telegram messages sent: {count}.|Надіслано повідомлень у Telegram: {count}.|Отправлено сообщений в Telegram: {count}.
 Message preview|Попередній перегляд повідомлення|Предпросмотр сообщения
-Choose Saved Messages or a chat in Telegram. The text goes into the share URL and may appear in browser history.|Виберіть «Збережене» або чат у Telegram. Текст увійде до посилання й може залишитися в історії браузера.|Выберите «Избранное» или чат в Telegram. Текст войдёт в ссылку и может остаться в истории браузера.
-Copy this text into Saved Messages or use your bot.|Скопіюйте цей текст у «Збережене» або скористайтеся своїм ботом.|Скопируйте этот текст в «Избранное» или воспользуйтесь своим ботом.
+Choose Saved Messages or a chat in Telegram. The text goes into the share URL and may appear in browser history.|Виберіть «Обране» або чат у Telegram. Текст увійде до посилання й може залишитися в історії браузера.|Выберите «Избранное» или чат в Telegram. Текст войдёт в ссылку и может остаться в истории браузера.
+Copy this text into Saved Messages or use your bot.|Скопіюйте цей текст в «Обране» або скористайтеся своїм ботом.|Скопируйте этот текст в «Избранное» или воспользуйтесь своим ботом.
 Send via bot to {chat}|Надіслати через бота в {chat}|Отправить через бота в {chat}
 Set up a bot in Settings → Application → Telegram.|Налаштуйте бота в «Налаштування → Застосунок → Telegram».|Настройте бота в «Настройки → Приложение → Telegram».
 The bot will send this text in several messages.|Бот надішле цей текст кількома повідомленнями.|Бот отправит этот текст несколькими сообщениями.

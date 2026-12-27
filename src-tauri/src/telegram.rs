@@ -393,7 +393,7 @@ fn status(app: &AppHandle) -> Result<MirrorStatus, &'static str> {
         slot.lock()
             .unwrap()
             .as_ref()
-            .is_some_and(|p| Some(&p.account) == account && !p.sender.is_closed())
+            .is_some_and(|p| Some(&p.account) == account.as_ref() && !p.sender.is_closed())
     };
     Ok(MirrorStatus {
         bot_enabled: enabled(&state.bot, &bot),
