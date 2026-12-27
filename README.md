@@ -121,7 +121,14 @@ Hybrid can send a recording to two services if you choose cloud recognition. The
 
 In chat interaction mode, choose **Telegram** beside a message. Check the preview before sharing. **Open Telegram** opens the [sharing dialog](https://core.telegram.org/widgets/share) where you choose a destination and confirm. Draft text can appear in browser history. Use **Copy text** for sensitive or long messages.
 
-For direct delivery, create a bot with [@BotFather](https://t.me/BotFather), start a chat with it, and save its token and destination in **Settings → Application → Telegram**. Use a numeric chat ID or a public channel handle with posting permission. The token stays in the system credential store. Saving settings sends nothing. The bot button sends only the reviewed text via [sendMessage](https://core.telegram.org/bots/api#sendmessage) with paid broadcasts disabled. Long messages are split. A bot conversation is separate from Saved Messages.
+### Automatic mirroring
+
+Open **Settings → Application → Telegram** (on Android, **Settings → Telegram**). Each destination has a separate switch in settings and in the chat. Both switches start off. Enable either or both to forward new user messages and completed AI replies, including desktop captions. Reopening a chat does not resend its history. Sleep alerts, attachments, hidden model instructions and speech-recognition logs are excluded.
+
+- **Bot chat** — Create a dedicated bot with [@BotFather](https://t.me/BotFather). Enter its token, follow the one-time link, press **Start** in Telegram and check the link in Fluely within five minutes. For groups or channels, enter the chat ID or public channel handle manually and grant the bot permission to post. Fluely checks the bot and chat before linking. Bots already using a webhook or receiving many updates may require manual setup.
+- **Saved Messages** — Get your own Telegram API ID and hash from [Telegram](https://my.telegram.org/apps). Enter them in Fluely along with your phone number, then complete the code and two-step verification prompts. This signs in a user session that sends to your own Saved Messages. The bot token cannot do this. Sign out in Fluely or revoke the session under Telegram → Devices.
+
+The client runs on your device and connects directly to Telegram. No hosting subscription, webhook server or paid broadcast is required. Bot credentials and the user session are kept in the system credential store. Linux requires an unlocked Secret Service and `secret-tool`. Messages to groups or channels are visible to their members. Text is sent in order and split into Telegram-sized messages. Pending deliveries are held in memory only and discarded when you switch off a destination or quit. Check Telegram after a delivery error before resending.
 
 ## Local AI and speech
 

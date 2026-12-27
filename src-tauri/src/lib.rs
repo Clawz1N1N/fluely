@@ -21,8 +21,9 @@ mod continuous;
 mod screen_marks;
 #[cfg(desktop)]
 mod subscription;
-#[cfg(desktop)]
 mod telegram;
+mod telegram_saved;
+mod telegram_store;
 #[cfg(desktop)]
 mod vision;
 #[cfg(desktop)]
@@ -153,6 +154,7 @@ fn run_desktop() {
         .manage(sleep::SleepState::default())
         .manage(identity::IdentityState::default())
         .manage(app_icon::AppIconState::default())
+        .manage(telegram::Relay::default())
         .manage(chat_sessions::ChatSessionsState::default())
         .manage(document_files::DroppedDocumentsState::default())
         .manage(CaptureState::default())
@@ -300,6 +302,15 @@ fn run_desktop() {
             telegram::telegram_destination,
             telegram::telegram_configure,
             telegram::telegram_send,
+            telegram::telegram_pair_start,
+            telegram::telegram_pair_check,
+            telegram::telegram_mirror_status,
+            telegram::telegram_set_mirror,
+            telegram_saved::telegram_saved_status,
+            telegram_saved::telegram_saved_login,
+            telegram_saved::telegram_saved_code,
+            telegram_saved::telegram_saved_password,
+            telegram_saved::telegram_saved_logout,
             continuous::flush_continuous,
             continuous::continuous_set_audio_pending,
             vision::get_vision_settings,

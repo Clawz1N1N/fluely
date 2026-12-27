@@ -8,6 +8,8 @@ import '@/layouts/dashboard.css';
 import {invoke} from '@tauri-apps/api/core';
 const ProviderModels=lazy(()=>import('@/pages/settings/components/ProviderModels').then(m=>({default:m.ProviderModels})));
 import {InterfaceLanguage} from '@/pages/settings/components/InterfaceLanguage';
+import {TelegramSettings} from '@/pages/settings/components/TelegramSettings';
+import {TelegramMirrors} from './TelegramMirrors';
 import {pickProvider,reportProvider,streamBrain,transcribeRanked} from '@/lib/overlay/provider-engine';
 import {nativeSessionStore,SessionCoordinator,sessionHistory,type Session,type SessionSummary} from '@/lib/overlay/session-store';
 import {parseStructured} from '@/lib/overlay/structured';
@@ -124,6 +126,7 @@ export default function MobileApp(){
     {error&&<p role="alert" className="m-3 rounded border border-destructive p-3 text-sm">{t(error)}</p>}
     {settings?<div className="mx-auto w-full min-w-0 max-w-3xl space-y-4 p-3">
       <InterfaceLanguage/>
+      <TelegramSettings/>
       <h2 className="text-lg font-semibold">{t('AI settings')}</h2>
       <Suspense fallback={<p role="status">{t('Loading…')}</p>}><ProviderModels source="cloud"/></Suspense>
       <p className="rounded-xl bg-muted p-3 text-sm text-muted-foreground">{t('Android capture starts from Fluely and always uses system consent. Protected screens may be blank. Launcher icons belong to the installed package.')}</p></div>:<>
@@ -150,6 +153,7 @@ export default function MobileApp(){
       <div className="flex max-h-[36dvh] shrink-0 flex-wrap items-center gap-2 overflow-y-auto px-3 py-2">
                 <button type="button" className={button} disabled={busy} onClick={()=>void action(async()=>{if(status?.overlayVisible)await native('hide_overlay');else if(!status?.overlay)await permission('request_overlay');else await native('show_overlay');})}>{t(status?.overlayVisible?'Hide overlay':status?.overlay?'Show overlay':'Allow overlay')}</button>
         <LiveScreen mobile disabled={busy||status?.recording}/>
+        <TelegramMirrors mobile/>
         <ChatAttachments attachments={files} onChange={setFiles} onError={setError} onLoading={setReading} disabled={busy}/>
         <button className={button} disabled={busy||status?.recording} onClick={()=>void action(async()=>{const {text}=await native<{text:string}>('dictate');await sessionOwner.current!.append({kind:'transcript',timestamp:Date.now(),text,channel:'[mic]'});setText(prev=>[prev,text].filter(Boolean).join('\n'));})}>{t('System dictation')}</button>
         {'speechSynthesis' in window&&<button className={button} onClick={()=>speechSynthesis.cancel()}>{t('Stop speech')}</button>}

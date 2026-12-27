@@ -290,7 +290,7 @@ impl Store {
         id: &str,
         mut event: SessionEvent,
         media: Option<Media>,
-    ) -> Result<SessionEvent, String> {
+    ) -> Result<(SessionEvent,bool), String> {
         identifier(id)?;
         identifier(&event.id)?;
         if !matches!(
@@ -310,7 +310,7 @@ impl Store {
             if row.get::<String, _>("session_id") != id {
                 return Err("Chat event belongs to another session".into());
             }
-            return serde_json::from_str(&row.get::<String, _>("payload")).map_err(error);
+            return serde_json::from_str(&row.get::<String, _>("payload")).map(|event|(event,false)).map_err(error);
         }
         if sqlx::query("SELECT id FROM sessions WHERE id=?")
             .bind(id)
@@ -408,7 +408,7 @@ impl Store {
             }
             return Err(e);
         }
-        Ok(event)
+        Ok((event,true))
     }
     async fn list(&self, query: &str) -> Result<Vec<SessionSummary>, String> {
         if query.len() > 4096 {
@@ -580,11 +580,12 @@ pub async fn append_chat_session_event(
     media: Option<Media>,
 ) -> Result<SessionEvent, String> {
     let guard = store(&app, &state).await?;
-    let event = guard
+    let (event,inserted) = guard
         .as_ref()
         .unwrap()
         .append(&session_id, event, media)
         .await?;
+    if inserted { crate::telegram::mirror(&app,&event); }
     changed(&app, &session_id, false);
     Ok(event)
 }
@@ -680,7 +681,7 @@ mod tests {
             .await
             .unwrap();
         let wav = b"RIFF\0\0\0\0WAVEraw recording";
-        let audio = store
+        let (audio,inserted) = store
             .append(
                 "chat-1",
                 event("audio-1", "audio", ""),
@@ -695,10 +696,12 @@ mod tests {
         transcript.audio_ref = audio.audio_ref.clone();
         transcript.start = Some(0.5);
         store.append("chat-1", transcript, None).await.unwrap();
-        let same = store
+        assert!(inserted);
+        let (same,replayed_insert) = store
             .append("chat-1", event("audio-1", "audio", ""), None)
             .await
             .unwrap();
+        assert!(!replayed_insert);
         assert_eq!(same.audio_ref, audio.audio_ref);
         assert_eq!(store.list("hello archive").await.unwrap()[0].event_count, 2);
         assert_eq!(store.list("%_").await.unwrap().len(), 0);

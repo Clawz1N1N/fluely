@@ -14,11 +14,24 @@ pub fn run() {
         .manage(crate::live::LiveState::default())
         .manage(crate::providers::ProvidersState::default())
         .manage(crate::chat_preferences::ChatPreferencesState::default())
+        .manage(crate::telegram::Relay::default())
         .manage(crate::chat_sessions::ChatSessionsState::default())
         .invoke_handler(tauri::generate_handler![
             crate::live::start_live,
             crate::live::stop_live,
             crate::live::ask_live,
+            crate::telegram::telegram_destination,
+            crate::telegram::telegram_configure,
+            crate::telegram::telegram_send,
+            crate::telegram::telegram_pair_start,
+            crate::telegram::telegram_pair_check,
+            crate::telegram::telegram_mirror_status,
+            crate::telegram::telegram_set_mirror,
+            crate::telegram_saved::telegram_saved_status,
+            crate::telegram_saved::telegram_saved_login,
+            crate::telegram_saved::telegram_saved_code,
+            crate::telegram_saved::telegram_saved_password,
+            crate::telegram_saved::telegram_saved_logout,
             crate::get_app_version,
             crate::locale::get_system_locale,
             crate::providers::list_providers,

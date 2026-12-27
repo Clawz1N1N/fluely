@@ -19,6 +19,7 @@ import {ContextIndicator} from './ContextIndicator';
 import {Volume2,VolumeX} from 'lucide-react';
 import {SendCountdown} from './SendCountdown';
 import {SubscriptionLimits} from './SubscriptionLimits';
+import {TelegramMirrors} from '../TelegramMirrors';
 
 /** The answer window is a view of the persistent hidden-main service. */
 export const AnswerWindow: React.FC = () => {
@@ -188,6 +189,7 @@ export const AnswerWindow: React.FC = () => {
         <ImagePlus size={16}/>
       </button>
       <LiveScreen disabled={!interactive} inactive={!snapshot.answerVisible||snapshot.sleeping}/>
+      <TelegramMirrors disabled={!interactive}/>
       <ContextIndicator snapshot={snapshot}/>
     </div>
     <div className="chat-composer">

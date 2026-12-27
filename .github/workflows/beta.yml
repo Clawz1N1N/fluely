@@ -12,9 +12,9 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-24.04, target: linux-x64, bundle: deb }
-          - { os: macos-15-intel, target: macos-arm64, bundle: app }
+          - { os: macos-26-intel, target: macos-arm64, bundle: app }
           - { os: ubuntu-24.04, target: android-arm64, bundle: apk }
-          - { os: macos-15-intel, target: macos-x64, bundle: app }
+          - { os: macos-26-intel, target: macos-x64, bundle: app }
           - { os: windows-2022, target: windows-x64, bundle: "nsis,msi" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90

@@ -5,6 +5,40 @@ export const catalog: Record<string, Translations> = Object.create(null);
 
 // English and Ukrainian sources are aliases so older UI components share one catalog.
 const rows = String.raw`
+Telegram bot|Бот Telegram|Бот Telegram
+Saved Messages|Обране|Избранное
+Mirror to Telegram bot|Дублювати в чат бота|Дублировать в чат бота
+Mirror to Saved Messages|Дублювати в «Обране»|Дублировать в «Избранное»
+New messages and replies only|Лише нові повідомлення та відповіді|Только новые сообщения и ответы
+Connect in Telegram settings first.|Спочатку під’єднайте в налаштуваннях Telegram.|Сначала подключите в настройках Telegram.
+Each switch copies new messages and AI replies, including on-screen answers, directly from this device to Telegram. Both start off when Fluely opens.|Кожен перемикач надсилає нові повідомлення й відповіді ШІ, зокрема відповіді на екрані, прямо з цього пристрою в Telegram. Після запуску Fluely обидва вимкнені.|Каждый переключатель отправляет новые сообщения и ответы ИИ, включая ответы на экране, прямо с этого устройства в Telegram. При запуске Fluely оба выключены.
+Create a bot with /newbot in @BotFather. Paste the token and open the bot on your device.|Створіть бота командою /newbot у @BotFather. Вставте токен і відкрийте бота на своєму пристрої.|Создайте бота командой /newbot в @BotFather. Вставьте токен и откройте бота на своём устройстве.
+Press Start in {bot}, then check the link here within five minutes.|Натисніть «Старт» у {bot}, а потім перевірте прив’язку тут протягом п’яти хвилин.|Нажмите «Старт» в {bot}, затем проверьте привязку здесь в течение пяти минут.
+Use a numeric chat ID or a public @channel where the bot can post.|Введіть числовий ID чату або публічний @канал, де бот має право писати.|Введите числовой ID чата или публичный @канал, где бот может писать.
+Link bot|Прив’язати бота|Привязать бота
+Unlink bot|Відв’язати бота|Отвязать бота
+Check link|Перевірити прив’язку|Проверить привязку
+Enter chat ID|Ввести ID чату|Ввести ID чата
+Sign in with your Telegram account. Get your own API ID and API hash under API development tools on my.telegram.org.|Увійдіть у свій обліковий запис Telegram. Отримайте власні API ID та API hash у розділі «API development tools» на my.telegram.org.|Войдите в свою учётную запись Telegram. Получите свои API ID и API hash в разделе «API development tools» на my.telegram.org.
+Phone number with country code|Номер телефону з кодом країни|Номер телефона с кодом страны
+Telegram sign-in code|Код для входу в Telegram|Код входа в Telegram
+Two-step verification password|Пароль двоетапної перевірки|Пароль двухэтапной проверки
+Request code|Отримати код|Получить код
+Sign in to Telegram|Увійти в Telegram|Войти в Telegram
+Sign out of Telegram|Вийти з Telegram|Выйти из Telegram
+Sign in to Telegram again.|Увійдіть у Telegram знову.|Войдите в Telegram ещё раз.
+Could not load Telegram settings.|Не вдалося завантажити налаштування Telegram.|Не удалось загрузить настройки Telegram.
+Could not update Telegram settings.|Не вдалося оновити налаштування Telegram.|Не удалось обновить настройки Telegram.
+Open the bot, press Start, then check again.|Відкрийте бота, натисніть «Старт» і перевірте ще раз.|Откройте бота, нажмите «Старт» и проверьте ещё раз.
+Wait for the current Telegram operation to finish.|Дочекайтеся завершення поточної операції Telegram.|Дождитесь завершения текущей операции Telegram.
+Your Telegram request expired. Start again.|Термін дії запиту Telegram минув. Почніть знову.|Срок действия запроса Telegram истёк. Начните заново.
+Check the API ID and API hash from my.telegram.org.|Перевірте API ID та API hash з my.telegram.org.|Проверьте API ID и API hash с my.telegram.org.
+Check your phone number and country code.|Перевірте номер телефону й код країни.|Проверьте номер телефона и код страны.
+Check the code Telegram sent you.|Перевірте код, який надіслав Telegram.|Проверьте код, который прислал Telegram.
+Check your two-step verification password.|Перевірте пароль двоетапної перевірки.|Проверьте пароль двухэтапной проверки.
+The Telegram connection changed. Check the destination.|З’єднання з Telegram змінилося. Перевірте одержувача.|Подключение к Telegram изменилось. Проверьте получателя.
+Could not connect to Telegram. Please try again.|Не вдалося під’єднатися до Telegram. Спробуйте ще раз.|Не удалось подключиться к Telegram. Попробуйте ещё раз.
+Local session removed. End the Fluely session in Telegram → Settings → Devices.|Локальну сесію видалено. Завершіть сеанс Fluely у Telegram → Налаштування → Пристрої.|Локальная сессия удалена. Завершите сеанс Fluely в Telegram → Настройки → Устройства.
 Choose a message in chat to share it to Saved Messages or send it via your bot. Only the selected text is shared.|Виберіть повідомлення в чаті, щоб зберегти його в «Збереженому» або надіслати через свого бота. Передається лише вибраний текст.|Выберите сообщение в чате, чтобы сохранить его в «Избранном» или отправить через своего бота. Передаётся только выбранный текст.
 Optional bot setup: create a bot with /newbot in @BotFather, then send /start to your bot. Enter a numeric chat ID or a public @channel where your bot can post.|За бажанням створіть бота командою /newbot у @BotFather і надішліть своєму боту /start. Вкажіть числовий ID чату або публічний @канал, де ваш бот може писати.|По желанию создайте бота командой /newbot в @BotFather и отправьте своему боту /start. Укажите числовой ID чата или публичный @канал, где ваш бот может писать.
 Bot token|Токен бота|Токен бота
