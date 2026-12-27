@@ -26,3 +26,9 @@ test('shell gates neural actions while retaining settings access and stopping ac
   assert.equal(actionIsDisabled('continuous',{...state,continuous:true}),false);
   assert.equal(actionIsDisabled('settings',{...state,ready:false,sleeping:true}),false);
 });
+test('direct audio enables recording and automatic sending without enabling sleep mode',()=>{
+  const state={...INITIAL_SERVICE_STATE,ready:true,availability:{brain:true,stt:false},audioRoute:{mode:'direct',target:'chatgpt:audio'}};
+  assert.equal(actionIsDisabled('listen',state),false);
+  assert.equal(actionIsDisabled('continuous',state),false);
+  assert.equal(actionIsDisabled('mode',state),true);
+});

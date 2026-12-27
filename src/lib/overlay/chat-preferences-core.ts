@@ -2,12 +2,14 @@ import type { ProviderEntry, ProviderKind } from './provider-types';
 import { LANGUAGES, RESPONSE_LENGTHS } from '../response-settings.constants';
 
 export type ModelSource = 'auto' | 'cloud' | 'local' | 'system';
+export type AudioMode = 'hybrid' | 'direct' | 'classic';
 export interface ModelSelection { source: ModelSource; provider_id: string | null }
 export interface ModePrompt { title:string;prompt:string;modelId:string;modelName:string }
 export interface ChatPreferences {
   revision:number;initialized:boolean;system_prompt:string;structured_prompt:string;prompt_id:string|null;
   response_language:string;response_length:string;mode_prompts:ModePrompt[];
   selections:Partial<Record<ProviderKind,ModelSelection>>;
+  audio_mode:AudioMode;
   use_chatgpt_subscription?: boolean;
   use_google_subscription?: boolean;
   codex_images?:boolean; codex_model?:string; codex_effort?:string;

@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import React from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import {AudioModePicker} from '../src/pages/settings/components/OverlaySettings.tsx';
+import {setLanguage, t} from '../src/lib/i18n/index.ts';
 import {MODE_PROMPTS,migrateModePrompts,providersForSelection,responseInstructions,modelDisplayName} from '../src/lib/overlay/chat-preferences-core.ts';
 import {DEFAULT_STRUCTURED_PROMPT} from '../src/lib/overlay/structured.ts';
 import {answer} from '../src/components/ServiceRuntime.tsx';
@@ -9,6 +13,21 @@ import {estimateBrainTokens,fitModelHistory} from '../src/lib/overlay/model-requ
 import {buildEnhancedSystemPrompt} from '../src/lib/functions/ai-response.function.ts';
 
 const model=(id,kind='brain',extra={})=>({id,kind,model:id,enabled:true,base_url:'https://cloud.example/v1',supports_images:false,...extra});
+test('audio mode picker shows exactly the selected route and explains raw audio and fallback in all languages',()=>{
+  for (const language of ['uk','ru','en']) {
+    setLanguage(language);
+    for (const value of ['hybrid','direct','classic']) {
+      const html=renderToStaticMarkup(React.createElement(AudioModePicker,{value,onChange:()=>{}}));
+      const radios=html.match(/<input[^>]*name="audio_mode"[^>]*>/g);
+      assert.equal(radios.length,3);
+      assert.deepEqual(radios.filter(r=>r.includes('checked')).map(r=>r.match(/value="([^"]+)"/)[1]),[value]);
+      assert.ok(html.includes(t('Hybrid · default')));
+      assert.equal(html.includes('Antigravity'),value!=='classic');
+      assert.equal(html.includes(t('Hybrid audio needs speech recognition for text fallback.')),value==='hybrid');
+      assert.equal(html.includes(t('Transcription uses the speech recognizer you choose. A cloud recognizer also receives the recording.')),value!=='direct');
+    }
+  }
+});
 const providers=[model('cloud'),model('local','brain',{base_url:'http://127.0.0.1:8080/v1'}),model('images','brain',{supports_images:true}),model('disabled','vision',{enabled:false,supports_images:true}),model('fluely-local-vision','vision',{supports_images:true}),model('system','stt',{preset:'system-stt',base_url:'http://localhost'}),model('whisper','stt',{base_url:'http://localhost:8081'})];
 test('saved models with blank or missing display names still show their model ID',()=>{
   for(const label of [undefined,'','   '])assert.equal(modelDisplayName(model('model-id','brain',{model_display_name:label})),'model-id');

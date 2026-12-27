@@ -45,6 +45,8 @@ export interface ServiceSnapshot extends StructuredAnswer {
   listening: boolean;
   micActive:boolean;systemActive:boolean;micTranscribing:boolean;systemTranscribing:boolean;
   screenSupported:boolean;screenActive:boolean;captureInterval:number;
+  audioRoute?:import('./audio-routing').AudioRoute;
+  audioFallback?:boolean;
   nextSendAt:number|null;sendingBatch:boolean;screenTextEnabled:boolean;
   lastSent:{at:number;frames:number;mic:number;system:number;requestId?:string}|null;
   sleeping:boolean;

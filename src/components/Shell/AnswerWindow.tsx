@@ -8,7 +8,7 @@ import { useShellDrag } from './useShellDrag';
 import { requestCounts } from './ShellControls';
 import { ChatQuickControls } from './ChatQuickControls';
 import { Shimmer } from './Shimmer';
-import {ChatPanels,SendActivity,TranscriptStreams} from './ChatPanels';
+import {AudioRouteStatus,ChatPanels,SendActivity,TranscriptStreams} from './ChatPanels';
 import {SessionPicker} from './SessionPicker';
 import {useAudioLevels} from '@/hooks/useAudioLevels';
 import {ChatAttachments} from './ChatAttachments';
@@ -117,6 +117,7 @@ export const AnswerWindow: React.FC = () => {
 
   const enabled=interactive&&snapshot.ready&&!snapshot.sleeping;
   const canSend=enabled&&snapshot.availability.brain;
+  const canRecord=snapshot.availability.stt||!!snapshot.audioRoute?.target;
   const canScreen=canSend&&snapshot.screenSupported;
   const counts=requestCounts(snapshot);
   const playback=[
@@ -157,12 +158,13 @@ export const AnswerWindow: React.FC = () => {
       <button type="button" className="chat-icon" onClick={() => void close()} aria-label={t('Закрити відповідь')}><X size={16}/></button>
     </div>
     {(connectionError || focusError || snapshot.error) && <p role="alert" className="mx-3 mt-1 max-h-16 shrink-0 overflow-auto break-words rounded-lg bg-rose-500/10 px-3 py-1 text-xs text-rose-200">{connectionError ?? focusError ?? snapshot.error}</p>}
-    <ChatPanels snapshot={snapshot}/>
+    <ChatPanels snapshot={snapshot} interactive={enabled}/>
     <div className="flex shrink-0 items-center justify-between gap-2 pr-3">
       <div className="min-w-0 flex-1"><SendActivity key={snapshot.session?.id} lastSent={snapshot.lastSent}/></div>
+      <AudioRouteStatus snapshot={snapshot}/>
       <SendCountdown snapshot={snapshot}/>
     </div>
-    <TranscriptStreams snapshot={snapshot} interactive={enabled} canRecord={snapshot.availability.stt}
+    <TranscriptStreams snapshot={snapshot} interactive={enabled} canRecord={canRecord}
       canSend={canSend} act={act} levels={levels} shortcuts={sendShortcuts}/>
     <div className="chat-tools">
       <SessionPicker interactive={interactive} sessionId={snapshot.session?.id} title={snapshot.session?.title} act={act}/>
@@ -171,7 +173,7 @@ export const AnswerWindow: React.FC = () => {
         onClick={()=>void act('send_transcript')}><Send size={14}/></button>
       <button type="button" className="chat-icon" role="switch" aria-checked={snapshot.continuous}
         title={t('Auto Mode')} aria-label={t('Auto Mode')}
-        disabled={!enabled||(!snapshot.continuous&&(!canSend||(!snapshot.screenSupported&&!snapshot.availability.stt)))}
+        disabled={!enabled||(!snapshot.continuous&&(!canSend||(!snapshot.screenSupported&&!canRecord)))}
         onClick={()=>void act('continuous')}><ScanLine size={16}/></button>
       <button type="button" className="chat-icon" role="switch" aria-checked={snapshot.screenMarksEnabled}
         disabled={!enabled} title={t('Screen annotations')} aria-label={t('Screen annotations')}

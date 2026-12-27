@@ -1,4 +1,5 @@
 import type {HistoryEntry} from './contracts';
+import {t} from '@/lib/i18n';
 
 export interface SessionEvent {
   id:string;kind:'question'|'answer'|'transcript'|'audio'|'screenshot'|'vision'|'summary'|'file';timestamp:number;text:string;
@@ -23,10 +24,23 @@ export function nativeSessionStore(invoke:<T=unknown>(command:string,args?:Recor
 }
 export function sessionHistory(session:Session):HistoryEntry[]{
   const history:HistoryEntry[]=[];let pending:string[]=[];
+  // Hybrid recognition may finish after the model replies. Place each speaker
+  // segment at its original recording, even after reopening the session.
+  const segments=new Map<string,string[]>();
+  const transcript=(event:SessionEvent)=>[event.channel,event.speaker,event.text].filter(Boolean).join(' ').trim();
+  for(const event of session.events){
+    if(event.mode==='sleep'||event.incomplete||!event.audio_ref)continue;
+    if(event.kind==='audio')segments.set(event.audio_ref,[]);
+    if(event.kind==='transcript'&&event.text.trim())segments.get(event.audio_ref)?.push(transcript(event));
+  }
   for(const event of session.events){
     if(event.mode==='sleep'||event.incomplete)continue;
     if(event.kind==='question')pending.push(event.text);
-    else if(event.kind==='transcript')pending.push(`${event.channel??''}${event.speaker?' '+event.speaker:''} ${event.text}`.trim());
+    else if(event.kind==='audio'){
+      const lines=event.audio_ref?segments.get(event.audio_ref):undefined;
+      pending.push(lines?.length?lines.join('\n'):[event.channel,t('Voice recording')].filter(Boolean).join(' '));
+    }
+    else if(event.kind==='transcript'&&(!event.audio_ref||!segments.has(event.audio_ref)))pending.push(transcript(event));
     else if(event.kind==='vision')pending.push(`[Visual scene] ${event.text}`);
     else if(event.kind==='answer'){
       history.push({role:'user',content:pending.join('\n')||'Проаналізуй знімок екрана.'},{role:'assistant',content:event.text});pending=[];

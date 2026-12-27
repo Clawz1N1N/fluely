@@ -8,6 +8,7 @@ import { Theme } from "./components/Theme";
 import { InterfaceLanguage } from "./components/InterfaceLanguage";
 import { IdentitySettings } from "./components/IdentitySettings";
 import { AppIconSettings } from "./components/AppIconSettings";
+import { TelegramSettings } from "./components/TelegramSettings";
 import { LayoutEditor } from "./components/LayoutEditor";
 import { OverlayHotkeys } from "./components/OverlayHotkeys";
 import { OverlaySettings, CaptureSettings } from "./components/OverlaySettings";
@@ -57,6 +58,7 @@ export default function Settings() {
         <TabsContent {...draftTab("capture")}><CaptureSettings /></TabsContent>
         <TabsContent {...draftTab("layout")}><LayoutEditor /></TabsContent>
         <TabsContent {...draftTab("application")}>
+          <TelegramSettings />
           <AppIconSettings />
           <IdentitySettings />
         </TabsContent>

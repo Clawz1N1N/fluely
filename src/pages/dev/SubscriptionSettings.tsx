@@ -23,7 +23,8 @@ export function SubscriptionSettings(){
     setBusy(true);setError('');
     try{
       if(active===provider){await updateChatPreferences({use_chatgpt_subscription:false,use_google_subscription:false});return;}
-      const connected=await invoke<boolean>(provider==='chatgpt'?'sign_in_chatgpt_subscription':'google_subscription_status');
+      const connected=provider==='chatgpt'?signedIn||await invoke<boolean>('sign_in_chatgpt_subscription'):
+        (await invoke<unknown[]>('subscription_models',{provider})).length>0;
       if(provider==='chatgpt')setSignedIn(connected);
       if(!connected)throw new Error(provider==='chatgpt'?'Sign in with ChatGPT in AI settings first.':'Sign in to Antigravity with your Google account and verify agy usage first.');
       await updateChatPreferences({use_chatgpt_subscription:provider==='chatgpt',use_google_subscription:provider==='google'});

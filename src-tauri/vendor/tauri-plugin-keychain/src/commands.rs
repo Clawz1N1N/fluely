@@ -29,7 +29,7 @@ pub fn save_item(key:String,password:String)->Result<(),String> {
     {let _=(key,password);Err("This fork's secure credential backend requires Windows".into())}
 }
 
-fn read_item(key:String)->Result<Option<String>,String> {
+pub fn read_item(key:String)->Result<Option<String>,String> {
     #[cfg(any(target_os="linux",target_os="macos"))]
     {target(&key)?;return unix_secure::read(&key);}
     #[cfg(target_os="windows")]

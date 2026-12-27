@@ -21,7 +21,7 @@ const titles = {
 };
 type Panel = keyof typeof titles;
 type Subscription = 'chatgpt'|'google';
-interface SubscriptionModel {id:string; name:string; efforts:string[]; supports_images:boolean}
+interface SubscriptionModel {id:string; name:string; efforts:string[]; supports_images:boolean; supports_audio:boolean; is_default:boolean}
 const subscriptionNames = {chatgpt:'ChatGPT · Codex', google:'Google · Antigravity'};
 const lengths:Record<string,string> = {auto:'Auto',short:'Short',medium:'Balanced',detailed:'Detailed'};
 
@@ -100,8 +100,8 @@ export function ChatQuickControls({interactive}:{interactive:boolean}) {
   };
   const selectSubscription=async(provider:Subscription)=>{
     if(provider===subscription)return;
-    const signedIn=await invoke<boolean>(provider==='chatgpt'?'chatgpt_subscription_status':'google_subscription_status');
-    if(!signedIn)throw new Error(provider==='chatgpt'?'Sign in with ChatGPT in AI settings first.':'Sign in to Antigravity with your Google account and verify agy usage first.');
+    const models=await invoke<SubscriptionModel[]>('subscription_models',{provider});
+    setSubscriptions(previous=>({...previous,[provider]:models}));
     await patch({use_chatgpt_subscription:provider==='chatgpt',use_google_subscription:provider==='google'});
   };
 
@@ -112,7 +112,7 @@ export function ChatQuickControls({interactive}:{interactive:boolean}) {
   const automatic=!selection?.provider_id;
   const cliModels=subscription?subscriptions[subscription]??[]:[];
   const modelId=(subscription==='chatgpt'?preferences?.codex_model:preferences?.agy_model)??'';
-  const cliModel=cliModels.find(item=>item.id===modelId);
+  const cliModel=cliModels.find(item=>modelId?item.id===modelId:item.is_default);
   const providerName=subscription?subscriptionNames[subscription]:
     automatic?[t('Auto'),account?.label].filter(Boolean).join(' · '):account?.label??t('Not configured');
   const modelName=subscription?cliModel?.name||modelId||t('Default'):currentBrain?modelDisplayName(currentBrain):t('Not configured');
@@ -132,7 +132,8 @@ export function ChatQuickControls({interactive}:{interactive:boolean}) {
   const matches=(...values:(string|undefined)[])=>values.join(' ').toLowerCase().includes(search.trim().toLowerCase());
   const visibleAccounts=accounts.filter(item=>matches(item.label,item.source));
   const visibleModels=account?.models.filter(model=>matches(model.model,model.model_display_name))??[];
-  const visibleCliModels=cliModels.filter(item=>matches(item.name,item.id));
+  const audioBadge=(item?:SubscriptionModel)=>item?.supports_audio?t('Audio input'):undefined;
+  const visibleCliModels=cliModels.filter(item=>matches(item.name,item.id,audioBadge(item)));
   const chooseAccount=(item:Account)=>selectModel('brain',item.source,preferredModel(item,currentBrain).id);
   const choice=(key:string,label:string,selected:boolean,action:()=>Promise<unknown>,detail?:string)=>
     <button type="button" key={key} disabled={busy} className="chat-choice" aria-pressed={selected} onClick={()=>void run(action)}>
@@ -222,8 +223,8 @@ export function ChatQuickControls({interactive}:{interactive:boolean}) {
       </>}
       {panel==='model'&&<>
         {searchField(t('Search models'))}
-        {subscription?<>{!search&&choice('default',t('Default'),!modelId,()=>chooseSubscriptionModel(''))}
-          {visibleCliModels.map(item=>choice(item.id,item.name,item.id===modelId,()=>chooseSubscriptionModel(item.id),item.name!==item.id?item.id:undefined))}
+        {subscription?<>{!search&&choice('default',t('Default'),!modelId,()=>chooseSubscriptionModel(''),audioBadge(cliModels.find(item=>item.is_default)))}
+          {visibleCliModels.map(item=>choice(item.id,item.name,item.id===modelId,()=>chooseSubscriptionModel(item.id),[audioBadge(item),item.name!==item.id&&item.id].filter(Boolean).join(' · ')))}
           {loadingModels?<p className="p-2 text-xs">{t('Loading…')}</p>:!visibleCliModels.length&&empty}
         </>:account&&visibleModels.length?visibleModels.map(item=>choice(item.id,modelDisplayName(item),currentBrain?.id===item.id,
           ()=>selectModel('brain',account.source,item.id),item.model_display_name!==item.model?item.model:undefined)):empty}

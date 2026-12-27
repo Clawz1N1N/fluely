@@ -4,14 +4,19 @@ import {memo,useEffect,useLayoutEffect,useRef,useState,useMemo} from 'react';
 import {Markdown} from '@/components/Markdown';
 import {t,useI18n} from '@/lib/i18n';
 import {conversationEntries,transcriptEntries,type ConversationEntry} from './chat-presentation';
+import {Send} from 'lucide-react';
+import {messageText} from '@/lib/telegram';
+import {TelegramPreview} from './TelegramPreview';
 
 export function ConversationText({entry,isStreaming=false}:{entry:ConversationEntry;isStreaming?:boolean}){
   if(!entry.main&&!entry.side&&!entry.speak)return <Markdown isStreaming={isStreaming}>{entry.text}</Markdown>;
   const blocks=[{text:entry.main,bold:true},{text:entry.side,bold:false},{text:entry.speak,bold:true}].filter((block,index,array)=>block.text&&!array.slice(0,index).some(previous=>previous.text===block.text));
   return <div className="space-y-2">{blocks.map((block,index)=><div key={index} className={block.bold?'font-semibold':''}><Markdown isStreaming={isStreaming}>{block.text!}</Markdown></div>)}</div>;
 }
-export const ChatPanels=memo(function ChatPanels({snapshot}:{snapshot:ServiceSnapshot}) {
+export const ChatPanels=memo(function ChatPanels({snapshot,interactive=false}:{snapshot:ServiceSnapshot;interactive?:boolean}) {
   const {language}=useI18n();
+  const [share,setShare]=useState('');
+  useEffect(()=>{setShare('');},[interactive,snapshot.session?.id]);
   const conversation=conversationEntries(snapshot);
   const conversationRef=useRef<HTMLElement>(null);
   useLayoutEffect(()=>{
@@ -37,12 +42,15 @@ export const ChatPanels=memo(function ChatPanels({snapshot}:{snapshot:ServiceSna
           <header className="mb-1 flex items-center gap-2 text-[11px]">
             <strong className={isUser?'text-white/80':'text-teal-200'}>{isUser?t('You'):'Fluely'}</strong>
             {entry.timestamp!==undefined&&Number.isFinite(entry.timestamp)&&<time className="text-white/50">{time.format(entry.timestamp)}</time>}
+            {interactive&&entry.id!=='live-answer'&&<button type="button" className="inline-flex items-center gap-1 rounded px-1 text-sky-200 hover:bg-white/10"
+              onClick={()=>setShare(messageText(entry))}><Send size={12}/>Telegram</button>}
           </header>
           <ConversationText entry={entry} isStreaming={snapshot.busy&&entry.id==='live-answer'}/>
         </article>;
       })}
       </div>
     </section>
+    {interactive&&share&&<TelegramPreview message={share} close={()=>setShare('')}/>}
   </div>;
 });
 
@@ -81,20 +89,21 @@ function TranscriptStream({snapshot,channel,act,canSend,canRecord,interactive,le
   },[entries.length,entries[entries.length-1]?.id,snapshot.sessionRevision]);
   const formatTime=useMemo(()=>new Intl.DateTimeFormat(language,{hour:'2-digit',minute:'2-digit',second:'2-digit'}),[language]);
   const active=mic?snapshot.micActive:snapshot.systemActive;
-  const transcribing=mic?snapshot.micTranscribing:snapshot.systemTranscribing;
+  const direct=!snapshot.sleeping&&snapshot.audioRoute?.mode==='direct';
+  const transcribing=!direct&&(mic?snapshot.micTranscribing:snapshot.systemTranscribing);
   const Icon=mic?(active?Mic:MicOff):(active?Volume2:VolumeX);
   const sendLabel=t('Send selected sources now');
-  const state=t(!active?'Off':transcribing?'Text is being transcribed':'Text is being recorded');
+  const state=t(!active?'Off':direct?'Recording...':transcribing?'Text is being transcribed':'Text is being recorded');
   const action=mic?'send_mic':'send_system';
   return <section className="chat-channel" aria-label={label}>
     <button type="button" className="chat-switch" role="switch" aria-checked={active} aria-label={label}
-      title={!active&&!canRecord?t('Speech Provider Required'):label}
+      title={!active&&!canRecord?t(snapshot.audioRoute?.requested==='classic'?'Speech Provider Required':'This model cannot receive audio. Select speech recognition or an audio-capable subscription model.'):label}
       disabled={!interactive||(!active&&!canRecord)} onClick={()=>void act?.(mic?'toggle_mic':'toggle_system')}>
       <Icon size={15}/><span className="truncate">{label}</span>
       {active&&<AudioMeters {...(mic?{microphone:levels?.microphone}:{system:levels?.system})}/>}
     </button>
     <div ref={pane} className="chat-transcript">
-      {!entries.length&&<p className="text-white/55">{t('Recognized speech will appear here.')}</p>}
+      {!entries.length&&<p className="text-white/55">{t(direct?'Direct audio · no transcript':'Recognized speech will appear here.')}</p>}
       {entries.map(event=><p key={event.id} className="mb-1 whitespace-pre-wrap break-words">
         <span className="mr-1 text-[10px] text-white/55">{Number.isFinite(event.timestamp)?formatTime.format(event.timestamp):''}{event.speaker?' · '+event.speaker:''}</span>{event.text}
       </p>)}
@@ -132,6 +141,17 @@ export function TranscriptStreams(props:CaptureControls) {
       </button>
     </section>
   </div>;
+}
+
+export function AudioRouteStatus({snapshot}:{snapshot:ServiceSnapshot}){
+  const route=snapshot.audioRoute;
+  if(!route||snapshot.sleeping||(!route.target&&!route.stt))return null;
+  const noBackup=route.requested==='hybrid'&&route.mode==='direct';
+  const label=t(snapshot.audioFallback?'Text fallback':noBackup?'Direct audio · no backup':
+    route.mode==='hybrid'?'Hybrid audio':route.mode==='direct'?'Direct audio':'Transcript only');
+  const hint=snapshot.audioFallback?t('Audio request failed. Retrying with the transcript.'):
+    noBackup?t('Hybrid audio needs speech recognition for text fallback.'):label;
+  return <span role="status" title={hint} className={'max-w-[42%] truncate pb-1 text-[11px] '+(noBackup||snapshot.audioFallback?'text-amber-200':'text-white/70')}>{label}</span>;
 }
 
 type Dispatch=NonNullable<ServiceSnapshot['lastSent']>;

@@ -13,6 +13,9 @@ mod mobile;
 // mod commands;
 #[cfg(desktop)]
 mod commands;
+// Native integrations can access the same store without forwarding tokens to webviews.
+#[cfg(desktop)]
+pub use commands::{read_item, remove_item, save_item};
 #[cfg(mobile)]
 #[path = "commands_mobile.rs"]
 mod commands;

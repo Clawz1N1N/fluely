@@ -12,6 +12,7 @@ use xcap::Monitor;
 #[path = "continuous_batch.rs"]
 mod batch_core;
 use batch_core::{capture_due, BatchQueue, DispatchKind, FrameSamples, RunGeneration};
+pub(crate) use batch_core::{MAX_AUDIO_BYTES, MAX_AUDIO_CLIPS};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -83,6 +84,7 @@ struct BatchContext<'a> {
     request_id: u64,
     frames: &'a [Frame],
     transcript: &'a [TranscriptSegment],
+    audio: &'a [batch_core::AudioClip],
     questions: &'a [String],
     client_ids: &'a [String],
     // Compatibility for consumers migrating from the single-question payload.
@@ -369,6 +371,67 @@ pub fn continuous_add_transcript(
     Ok(())
 }
 
+// Native recording already applies VAD. Check the transport boundaries too,
+// including declared lengths, before forwarding any audio to a provider.
+pub(crate) fn validate_wav(data: &str) -> Result<(), String> {
+    if data.len() > 8_000_000 {
+        return Err("Audio clip exceeds 8 MB encoded".into());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|_| "Invalid audio encoding")?;
+    if bytes.len() < 44 || bytes[4..8] != ((bytes.len() - 8) as u32).to_le_bytes() {
+        return Err("Invalid WAV length".into());
+    }
+    let reader = hound::WavReader::new(std::io::Cursor::new(&bytes))
+        .map_err(|_| "Invalid WAV header")?;
+    let spec = reader.spec();
+    let samples = reader.duration();
+    if spec.channels != 1 || spec.sample_format != hound::SampleFormat::Int
+        || spec.bits_per_sample != 16 || !(8_000..=192_000).contains(&spec.sample_rate)
+        || samples == 0 || samples > spec.sample_rate * 60
+    {
+        return Err("Expected a mono PCM16 WAV of at most 60 seconds".into());
+    }
+    let pcm = &bytes[reader.into_inner().position() as usize..];
+    if pcm.len() != samples as usize * 2 || pcm.iter().all(|byte| *byte == 0) {
+        return Err("Invalid or silent WAV recording".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn continuous_add_audio(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    channel: String,
+    data: String,
+    expected_epoch: Option<serde_json::Value>,
+) -> Result<String, String> {
+    if window.label() != "main" {
+        return Err("Only the Fluely service can stage audio".into());
+    }
+    if !matches!(channel.as_str(), "[mic]" | "[system]") {
+        return Err("Invalid audio channel".into());
+    }
+    crate::sleep::ensure_awake(&app)?;
+    let epoch = crate::sleep::audio_epoch(&app);
+    if let Some(value) = expected_epoch {
+        let expected = value.as_u64().or_else(|| value.as_str()?.parse().ok());
+        if expected != Some(epoch) {
+            return Err("Audio belongs to an earlier capture session".into());
+        }
+    }
+    validate_wav(&data)?;
+    let state = app.state::<ContinuousState>();
+    let mut pending = lock(&state.pending)?;
+    crate::sleep::ensure_awake(&app)?;
+    if epoch != crate::sleep::audio_epoch(&app) {
+        return Err("Audio belongs to an earlier capture session".into());
+    }
+    pending.stage_clip(channel, data, Instant::now())
+}
+
 /// Counted STT barrier: each started transcription pairs true with one false.
 /// Releasing resumes only an already due batch or a queued explicit question.
 #[tauri::command]
@@ -434,7 +497,7 @@ pub fn flush_continuous(app: AppHandle, combined: Option<bool>) -> Result<(), St
     // make the transcript wait for another screenshot or a second timer.
     let due = {
         let queue=lock(&state.pending)?;
-        queue.has_transcript() || queue.max_wait_elapsed(Instant::now(), Duration::from_secs(settings.max_wait_secs))
+        queue.has_audio() || queue.max_wait_elapsed(Instant::now(), Duration::from_secs(settings.max_wait_secs))
     };
     try_send_batch_inner(&app, due || crate::sleep::is_sleeping(&app))
 }
@@ -538,7 +601,7 @@ pub fn schedule_capture_tick(app: AppHandle, window: tauri::WebviewWindow, deadl
 pub fn discard_capture_channel(app:AppHandle,channel:String)->Result<(),String>{
     if !matches!(channel.as_str(),"[mic]"|"[system]"|"screen"){return Err("Invalid capture channel".into());}
     let state=app.state::<ContinuousState>();
-    lock(&state.pending)?.discard_source(channel=="screen",|item|item.channel!=channel);
+    lock(&state.pending)?.discard_source(&channel,|item|item.channel!=channel);
     Ok(())
 }
 
@@ -547,7 +610,7 @@ pub fn stop_continuous(app: AppHandle) -> Result<(), String> {
     let state = app.state::<ContinuousState>();
     let _lifecycle = lock(&state.lifecycle)?;
     state.run.stop();
-    lock(&state.pending)?.discard_source(true,|_|true);
+    lock(&state.pending)?.discard_source("screen",|_|true);
     // A worker may be waiting for OS capture consent. Never block Stop on it.
     if let Ok(mut previous)=state.previous.try_lock(){previous.clear();}
     Ok(())
@@ -568,6 +631,10 @@ pub fn try_send_batch(app: &AppHandle) -> Result<(), String> {
 fn try_send_batch_inner(app: &AppHandle, include_automatic: bool) -> Result<(), String> {
     let state = app.state::<ContinuousState>();
     let mut queue = lock(&state.pending)?;
+    // A concurrent sleep transition clears the queue while preserving ACKs.
+    if queue.has_clips() && crate::sleep::ensure_awake(app).is_err() {
+        return Ok(());
+    }
     let Some(batch) = queue.dispatch_with_policy(include_automatic) else {
         return Ok(());
     };
@@ -575,6 +642,7 @@ fn try_send_batch_inner(app: &AppHandle, include_automatic: bool) -> Result<(), 
         request_id: batch.request_id,
         frames: &batch.frames,
         transcript: &batch.transcript,
+        audio: &batch.audio,
         questions: &batch.questions,
         client_ids: &batch.client_ids,
         question: if batch.questions.is_empty() {
@@ -600,6 +668,22 @@ pub fn continuous_request_done(app: AppHandle, request_id: u64) -> Result<(), St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validate_native_voice_and_reject_corrupt_or_silent_audio() {
+        let wave = |samples: &[f32]| crate::speaker::samples_to_wav_b64(16_000, samples).unwrap();
+        let valid = wave(&[0.2; 1600]);
+        assert!(validate_wav(&valid).is_ok());
+        assert!(validate_wav(&wave(&[0.0; 1600])).is_err());
+        assert!(validate_wav("%%%").is_err());
+        assert!(validate_wav(&valid[..valid.len() - 4]).is_err());
+        let codec = base64::engine::general_purpose::STANDARD;
+        let mut truncated = codec.decode(&valid).unwrap();
+        truncated.truncate(truncated.len() - 4);
+        let riff = ((truncated.len() - 8) as u32).to_le_bytes();
+        truncated[4..8].copy_from_slice(&riff);
+        assert!(validate_wav(&codec.encode(truncated)).is_err());
+    }
 
     #[test]
     fn old_capture_settings_restore_with_new_defaults() {

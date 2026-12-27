@@ -3,6 +3,23 @@ import assert from 'node:assert/strict';
 import {ServiceController} from '../src/lib/overlay/service-controller.ts';
 import {INITIAL_SERVICE_STATE} from '../src/lib/overlay/contracts.ts';
 import {wavRecordingStart,sessionHistory} from '../src/lib/overlay/session-store.ts';
+import {t} from '../src/lib/i18n/index.ts';
+
+test('late hybrid segments stay with their original recording and direct audio never becomes a screenshot',()=>{
+  const events=[
+    {kind:'audio',channel:'[mic]',audio_ref:'1.wav'},
+    {kind:'answer',text:'A'},
+    {kind:'audio',channel:'[system]',audio_ref:'2.wav'},
+    {kind:'transcript',audio_ref:'1.wav',channel:'[mic]',speaker:'P1',text:'one'},
+    {kind:'transcript',audio_ref:'1.wav',channel:'[mic]',speaker:'P2',text:'two'},
+    {kind:'transcript',audio_ref:'2.wav',channel:'[system]',text:'secret',mode:'sleep'},
+    {kind:'answer',text:'B'},
+  ];
+  assert.deepEqual(sessionHistory({events}),[
+    {role:'user',content:'[mic] P1 one\n[mic] P2 two'},{role:'assistant',content:'A'},
+    {role:'user',content:'[system] '+t('Voice recording')},{role:'assistant',content:'B'},
+  ]);
+});
 
 function fixture(microphone=false){
   const sessions=new Map();let next=0;const handlers=new Map();

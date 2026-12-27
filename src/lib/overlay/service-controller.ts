@@ -12,7 +12,15 @@ import {parseScreenReply, screenMarkInstructions, updateScreenMarks, type Screen
 
 export interface TranscriptionResult {text:string;segments?:Array<{text:string;speaker?:string;start?:number;end?:number;timestamp?:number}>}
 
+import type {AudioClip,AudioRoute,Transcript} from './audio-routing';
+
+interface PendingClip {
+  channel:AudioSource; target:string; signal:AbortSignal; text?:Promise<string>; resolved?:string;
+}
 export interface CaptureBatch {
+  audio?:AudioClip[];
+  audioTarget?:string;
+  fallback?:()=>Promise<Transcript>;
   request_id: number;
   frames: Array<{monitor:string;jpeg_base64:string;width:number;height:number}>;
   transcript: Array<{channel:string;text:string;timestamp?:number;speaker?:string;audio_ref?:string}>;
@@ -25,9 +33,9 @@ export interface CaptureBatch {
   screenInstructions?:string;
 }
 type AudioSource='[mic]'|'[system]';
-interface AudioWork {tail?:Promise<void>;abort:AbortController;pending:number;bytes?:number;draining?:boolean}
+interface AudioWork {recognition?:Promise<void>;tail?:Promise<void>;abort:AbortController;pending:number;bytes?:number;draining?:boolean}
 export interface CaptureOptions { interval?:number; max_wait_secs?:number; system_audio: boolean; microphone: boolean; mode?:string }
-export type AnswerChunk = string | { reset: true } | {vision:{monitor:string;text:string;timestamp?:number;frameIndex?:number}} | {context?:ContextUsage;compression?:ContextSummary};
+export type AnswerChunk = string | {fallback:true} | { reset: true } | {vision:{monitor:string;text:string;timestamp?:number;frameIndex?:number}} | {context?:ContextUsage;compression?:ContextSummary};
 /** Companion windows need control state, never the full conversation archive.
  * Compatibility clients read the completed reply only for their own request. */
 export function companionState(snapshot:ServiceSnapshot):ServiceSnapshot {
@@ -42,7 +50,7 @@ export interface ServicePorts {
   invoke<T = unknown>(name: string, args?: Record<string,unknown>): Promise<T>;
   initialize(): Promise<void>;
   status(): Promise<ProviderStatus>;
-  captureCapabilities?(status:ProviderStatus):{screen:boolean;audio:boolean;subscription?:string;brainId?:string};
+  captureCapabilities?(status:ProviderStatus):{screen:boolean;audio:boolean;route?:AudioRoute;subscription?:string;brainId?:string};
   answer(batch: CaptureBatch, history: ServiceSnapshot['history'], signal: AbortSignal): AsyncIterable<AnswerChunk>;
   transcribe(audio: Blob, signal: AbortSignal): Promise<string|TranscriptionResult>;
   sessions?:SessionPorts;
@@ -87,6 +95,7 @@ export class ServiceController {
   private cycle?:Promise<void>;
   private followupEpoch?:number;
 
+  private readonly clips=new Map<string,PendingClip>();
   private recordedTranscripts:Array<{channel:string;text:string}>=[];
   constructor(public ports: ServicePorts) {
     if(ports.sessions)this.sessions=new SessionCoordinator(ports.sessions,session=>{this.snapshot.session=session;void this.publish();});
@@ -229,6 +238,13 @@ export class ServiceController {
     if(!this.alive||revision!==this.refreshId)return;
     this.snapshot.shell=shell;this.capture=capture;
     const capabilities=this.ports.captureCapabilities?.(status)??{screen:true,audio:true};
+    const old=this.snapshot.audioRoute;
+    this.snapshot.audioRoute=capabilities.route;
+    if(!this.snapshot.sleeping&&old&&(old.target!==capabilities.route?.target||old.requested!==capabilities.route?.requested)){
+      // Never forward staged recordings to a newly selected provider.
+      await Promise.all([this.mute('[mic]'),this.mute('[system]')]);
+      if(revision!==this.refreshId)return;
+    }
     this.allowedAudio=capabilities.audio;this.snapshot.screenSupported=capabilities.screen;
     if(!capabilities.screen&&(this.snapshot.screenActive||this.snapshot.allowScreenCapture))await this.setScreen(false);
     if(capabilities.subscription){
@@ -256,6 +272,7 @@ export class ServiceController {
   private async mute(channel:AudioSource) {
     const prior=this.channels[channel];
     prior.abort.abort();
+    for(const [id,clip] of this.clips)if(clip.channel===channel)this.clips.delete(id);
     this.channels[channel]={abort:new AbortController(),pending:0};
     this.recordedTranscripts=this.recordedTranscripts.filter(item=>item.channel!==channel);
     await this.ports.invoke('discard_capture_channel',{channel});
@@ -397,6 +414,7 @@ export class ServiceController {
   private async changeSleep():Promise<void>{
     const sleeping=!this.snapshot.sleeping;
     if(sleeping){
+      if(this.snapshot.audioRoute?.stt===false)throw new Error('Choose a speech recognition model first.');
       this.sleepSettings=await this.ports.invoke<SleepSettings>('get_sleep_settings')??{...DEFAULT_SLEEP_SETTINGS};
       this.resumeState={listening:this.snapshot.listening,continuous:this.snapshot.continuous,screenActive:this.snapshot.screenActive};
     }
@@ -442,6 +460,7 @@ export class ServiceController {
           }
           case 'listen': {
             const next=!this.snapshot.listening;
+            if(next&&!this.allowedAudio)throw new Error(t('This model cannot receive audio. Select speech recognition or an audio-capable subscription model.'));
             if(next){this.overrides['[mic]']=undefined;this.overrides['[system]']=undefined;}
             this.snapshot.listening=next;
             try { await this.reconcileCapture(); }
@@ -550,7 +569,7 @@ export class ServiceController {
     this.nativeAudioEpoch=await this.ports.invoke<string>('set_sleep_mode',{sleeping:this.snapshot.sleeping})??this.nativeAudioEpoch;
     await this.clearScreenMarks();
     const session=await this.sessions.select(id);this.recordedTranscripts=[];
-    this.snapshot.lastSent=null;this.snapshot.sessionRevision++;
+    this.snapshot.audioFallback=false;this.snapshot.lastSent=null;this.snapshot.sessionRevision++;
     this.sleepHistory=[];
     this.ports.resetContext?.();
     this.snapshot.history=session?sessionHistory(session):[];
@@ -582,6 +601,9 @@ export class ServiceController {
       const signal=this.abort.signal;
       const settings={...this.sleepSettings};
       let input:CaptureBatch=sleeping?{...batch,frames:[],transcript:batch.transcript.filter(item=>item.channel==='[system]'),questions:[],question:null,sleep_prompt:sleepPrompt(settings)}:{...batch,context_summary:this.snapshot.session?.context_summary,sessionId:this.snapshot.session?.id};
+      const clips:PendingClip[]=[];
+      if(sleeping)input.audio=[];
+      this.snapshot.audioFallback=false;
       this.snapshot.busy=true;this.snapshot.error=null;this.snapshot.requestId=String(batch.request_id);
       this.snapshot.requestError=null;
       this.snapshot.clientIds=batch.client_ids??[];
@@ -603,10 +625,25 @@ export class ServiceController {
         if(deliveredDuringTransition||epoch!==this.modeEpoch)throw new Error('Request cancelled by Sleep mode transition.');
         if(sleeping&&!input.transcript.length)throw new Error('Ordinary actions are unavailable during Sleep mode.');
         if(hasScreenshot&&!this.snapshot.screenSupported)throw new Error('This model does not support images.');
+        for(const audio of input.audio??[]){
+          const clip=this.clips.get(audio.id);
+          this.clips.delete(audio.id);
+          if(!clip||clip.signal.aborted||clip.channel!==audio.channel||clip.target!==this.snapshot.audioRoute?.target)
+            throw new Error('Audio selection changed. Recording discarded.');
+          clips.push(clip);
+        }
+        if(clips.length){
+          input.audioTarget=clips[0].target;
+          if(clips.every(clip=>clip.text))input.fallback=async()=>Promise.all(clips.map(async clip=>{
+            const text=await clip.text!;
+            clip.signal.throwIfAborted();
+            return {channel:clip.channel,text};
+          }));
+        }
         await this.saveBatch(input);
-        if(!sleeping&&(hasScreenshot||input.transcript.length))this.snapshot.lastSent={
+        if(!sleeping&&(hasScreenshot||input.transcript.length||clips.length))this.snapshot.lastSent={
           at:Date.now(),requestId:String(batch.request_id),frames:input.frames.filter(frame=>frame.monitor!=='attachment').length,
-          mic:input.transcript.filter(item=>item.channel==='[mic]').length,system:input.transcript.filter(item=>item.channel==='[system]').length
+          mic:[...input.transcript,...clips].filter(item=>item.channel==='[mic]').length,system:[...input.transcript,...clips].filter(item=>item.channel==='[system]').length
         };
         await this.publish(true);
         const historyForAnswer=structuredClone(sleeping?this.sleepHistory:this.snapshot.history);
@@ -621,6 +658,7 @@ export class ServiceController {
           for await(const chunk of this.ports.answer(input,historyForAnswer,signal)){
           if(!this.alive||signal.aborted||epoch!==this.modeEpoch)throw new DOMException('Aborted','AbortError');
           if(typeof chunk!=='string'){
+            if('fallback' in chunk){this.snapshot.audioFallback=true;await this.publish(true);continue;}
             if('context' in chunk || 'compression' in chunk){
               if(chunk.context)this.snapshot.context=chunk.context;
               if(chunk.compression&&!sleeping)await this.saveEvent({kind:'summary',timestamp:Date.now(),text:chunk.compression.text,through:chunk.compression.through});
@@ -690,9 +728,14 @@ export class ServiceController {
         if(signal.aborted||epoch!==this.modeEpoch)throw new DOMException('Aborted','AbortError');
         if(this.alive&&!signal.aborted&&epoch===this.modeEpoch){
           Object.assign(this.snapshot,parser.finish());if(!sleeping)this.ports.speech.update(this.snapshot.speak,true);
-          const question=[...input.transcript.map(t=>`${t.channel} ${t.text}`),...(input.questions??[input.question??''])].filter(Boolean).join('\n');
+          const question=()=>[...input.transcript.map(t=>t.channel+' '+t.text),
+            ...clips.map(c=>c.channel+' '+(c.resolved||t('Voice recording'))),...(input.questions??[input.question??''])].filter(Boolean).join('\n');
           const history=sleeping?this.sleepHistory:this.snapshot.history;
-          history.push({role:'user',content:question||'Проаналізуй знімок екрана.'},{role:'assistant',content:raw});
+          const user={role:'user' as const,content:question()||'Проаналізуй знімок екрана.'};
+          history.push(user,{role:'assistant',content:raw});
+          if(clips.some(c=>c.text&&!c.resolved))void Promise.all(clips.map(c=>c.text)).then(()=>{
+            if(!signal.aborted&&epoch===this.modeEpoch){user.content=question();void this.publish();}
+          });
           await this.saveEvent({kind:'answer',timestamp:Date.now(),text:raw,main:this.snapshot.main,side:this.snapshot.side,speak:this.snapshot.speak,request_id:batch.request_id,mode:sleeping?'sleep':'awake'});
           answerArchived=true;
           if(sleeping){this.sleepHistory=history.slice(-20);if(batch.client_ids?.length)this.snapshot.requestError='Ordinary actions are unavailable during Sleep mode.';}
@@ -727,43 +770,73 @@ export class ServiceController {
       this.setError(new Error('Speech recognition is falling behind. Increase the send interval.'));return work.tail;
     }
     work.bytes=(work.bytes??0)+blob.size;
+    const route=this.snapshot.sleeping?undefined:this.snapshot.audioRoute;
     const previous=work.tail;
     const received=Date.now();
     work.pending++;this.syncCaptureState();void this.publish(true);
     const process=async()=>{
-    let acquired=false;
+    let acquired=false, recognition:Promise<string>|undefined;
     try{
       await previous;
       if(signal.aborted||epoch!==this.modeEpoch)return;
       await this.ports.invoke('continuous_set_audio_pending',{pending:true});acquired=true;
       if(signal.aborted||epoch!==this.modeEpoch)return;
-      const archive=async()=>{
-        if(!this.sessions)return;
-        const {media,timestamp}=await recordingMedia(blob,received);
-        if(signal.aborted||epoch!==this.modeEpoch)return;
-        return this.sessions.appendOwned({kind:'audio',timestamp,text:'',channel,mode},media);
-      };
-      const [result,recording]=await Promise.all([this.ports.transcribe(blob,signal),archive()]);
-      const timestamp=recording?.event.timestamp??received;
-      if(signal.aborted||epoch!==this.modeEpoch)return;
-      const text=typeof result==='string'?result:result.text;
-      if(text.trim()&&this.alive&&!signal.aborted&&epoch===this.modeEpoch){
-        if(this.sessions){
-          const segments=typeof result==='string'?undefined:result.segments;
-          for(const segment of segments?.length?segments:[{text}]){
-            if(!recording)break;
-            await this.sessions.appendTo(recording.sessionId,{kind:'transcript',timestamp:segment.timestamp??timestamp+(segment.start??0)*1000,text:segment.text,channel,speaker:segment.speaker,start:segment.start,end:segment.end,audio_ref:recording.event.audio_ref,mode});
+      const encoded=recordingMedia(blob,received);
+      const archive=encoded.then(({media,timestamp})=>{
+        if(this.sessions&&!signal.aborted&&epoch===this.modeEpoch)
+          return this.sessions.appendOwned({kind:'audio',timestamp,text:'',channel,mode},media);
+      });
+      const clip:PendingClip={channel,target:route?.target??'',signal};
+      if(route?.mode!=='direct'){
+        const prior=work.recognition;
+        recognition=(async()=>{
+          await prior;
+          signal.throwIfAborted();
+          const [result,recording]=await Promise.all([this.ports.transcribe(blob,signal),archive]);
+          const timestamp=recording?.event.timestamp??received;
+          const text=(typeof result==='string'?result:result.text).trim();
+          if(!text||signal.aborted||epoch!==this.modeEpoch)return '';
+          if(this.sessions&&recording){
+            const segments=typeof result==='string'?undefined:result.segments;
+            for(const segment of segments?.length?segments:[{text}]){
+              await this.sessions.appendTo(recording.sessionId,{kind:'transcript',timestamp:segment.timestamp??timestamp+(segment.start??0)*1000,text:segment.text,channel,speaker:segment.speaker,start:segment.start,end:segment.end,audio_ref:recording.event.audio_ref,mode});
+            }
           }
-          if(!this.alive||signal.aborted||epoch!==this.modeEpoch)return;
-          this.recordedTranscripts.push({channel,text});
+          clip.resolved=text;
+          return text;
+        })().catch(error=>{if(!signal.aborted&&this.alive)this.setError(error);return '';});
+        clip.text=recognition;
+        work.recognition=recognition.then(()=>{});
+      }
+      await archive;
+      if(signal.aborted||epoch!==this.modeEpoch)return;
+      if(clip.target){
+        const data=(await encoded).media.base64;
+        try{
+          const id=await this.ports.invoke<string>('continuous_add_audio',{channel,data,expectedEpoch:nativeEpoch});
+          if(signal.aborted||epoch!==this.modeEpoch)return;
+          if(this.clips.size>=128)this.clips.delete(this.clips.keys().next().value!);
+          this.clips.set(id,clip);
+          return;
+        }catch(error){
+          if(!recognition||!await recognition)throw error;
+          this.snapshot.audioFallback=true;
         }
+      }
+      const text=await recognition;
+      if(text&&this.alive&&!signal.aborted&&epoch===this.modeEpoch){
+        if(this.sessions)this.recordedTranscripts.push({channel,text});
         await this.ports.invoke('continuous_add_transcript',{channel,text,expectedEpoch:nativeEpoch});
       }
     }catch(error){if(this.alive&&!signal.aborted)this.setError(error);}
     finally{
-      work.pending--;
-      work.bytes=(work.bytes??blob.size)-blob.size;
-      this.syncCaptureState();void this.publish();
+      const release=()=>{
+        work.pending--;
+        work.bytes=(work.bytes??blob.size)-blob.size;
+        this.syncCaptureState();void this.publish();
+      };
+      // Keep memory charged until STT completes, but release the dispatch barrier now.
+      if(recognition)void recognition.then(release);else release();
       if(acquired){
         await this.ports.invoke('continuous_set_audio_pending',{pending:false});
         if(this.alive&&!signal.aborted&&(this.snapshot.sleeping||this.capture.interval===undefined))await this.ports.invoke('flush_continuous');
@@ -780,7 +853,7 @@ export class ServiceController {
   }
   stop(): Promise<void> {
     if(!this.alive&&this.stopping)return this.stopping;
-    this.alive=false;this.lifecycle++;this.modeEpoch++;this.snapshot.ready=false;this.snapshot.listening=false;this.abort.abort();this.ports.speech.stop();
+    this.clips.clear();this.alive=false;this.lifecycle++;this.modeEpoch++;this.snapshot.ready=false;this.snapshot.listening=false;this.abort.abort();this.ports.speech.stop();
     this.scheduleSend();
     if(this.hud){this.hud=null;void this.ports.invoke('set_screen_hud',{hud:null}).catch(()=>{});}
     const startup=this.startup;this.startup=undefined;this.booting=false;

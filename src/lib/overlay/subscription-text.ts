@@ -26,7 +26,7 @@ export async function* subscriptionText(
         yield chunk;
       } else if (result) {
         if ('error' in result) throw result.error;
-        if (!result.text.startsWith(sent)) throw new Error('Antigravity returned inconsistent text.');
+        if (!result.text.startsWith(sent)) throw new Error('Subscription client returned inconsistent text.');
         if (result.text.length > sent.length) yield result.text.slice(sent.length);
         return;
       } else {

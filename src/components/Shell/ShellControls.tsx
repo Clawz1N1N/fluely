@@ -17,10 +17,11 @@ export function actionIsDisabled(action:ButtonAction,state:ServiceSnapshot&{avai
   if(!state.ready||(state.sleeping&&action!=='mode'))return true;
   const available=state.availability;
   if(!available)return false;
+  const canRecord=available.stt||!!state.audioRoute?.target;
   switch(action){
-    case 'listen':return !state.listening&&!available.stt;
+    case 'listen':return !state.listening&&!canRecord;
     case 'screenshot':return !available.brain||!state.screenSupported;
-    case 'continuous':return !state.continuous&&(!available.brain||(!state.screenSupported&&!available.stt));
+    case 'continuous':return !state.continuous&&(!available.brain||(!state.screenSupported&&!canRecord));
     case 'answer':return !state.answerVisible&&!available.brain;
     case 'chat':return !available.brain;
     case 'screen_text':return !state.screenTextEnabled&&!available.brain;

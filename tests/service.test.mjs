@@ -13,6 +13,37 @@ function fixture() {
     transcribe:async()=> 'Почуте', initialize:async()=>{}, speech:{update:()=>{},stop:()=>{},pause:()=>{},seek:()=>{},toggle:async()=>{}}};
   return{controller:new ServiceController(ports),handlers,calls,events};
 }
+for(const mode of ['direct','hybrid'])test(mode+' stages audio before STT completes and never resends the finished transcript',async()=>{
+  const {controller:c,calls}=fixture(),original=c.ports.invoke;
+  const route={mode,requested:mode,target:'google:a',stt:true};
+  c.ports.captureCapabilities=()=>({screen:true,audio:true,route});
+  const gate=Promise.withResolvers();
+  let started=0;
+  c.ports.transcribe=()=>{started++;return gate.promise;};
+  c.ports.invoke=async(name,args)=>{
+    if(name==='continuous_add_audio')return 'wav-1';
+    return original(name,args);
+  };
+  await c.start();
+  try{
+    await c.action({id:'listen',action:'listen',source:'test'});
+    await c.audio(new Blob(['wav']),'[system]');
+    assert.equal(started,Number(mode==='hybrid'));
+    assert.equal(calls.filter(a=>a.name==='continuous_set_audio_pending').at(-1).args.pending,false);
+    await c.batch({request_id:13,audio:[{id:'wav-1',channel:'[system]',data:'d2F2'}],frames:[],questions:['What?'],transcript:[]});
+    const sent=calls.find(a=>a.name==='answer').args;
+    assert.equal(sent.audioTarget,'google:a');
+    assert.equal(c.snapshot.lastSent.system,1);
+    gate.resolve('Hello');
+    if(mode==='hybrid'){
+      assert.deepEqual(await sent.fallback(),[{channel:'[system]',text:'Hello'}]);
+      assert.match(c.snapshot.history[0].content,/Hello/);
+    }else assert.equal(sent.fallback,undefined);
+    assert.equal(calls.filter(a=>a.name==='continuous_add_transcript').length,0);
+    await c.batch({...sent,request_id:14});
+    assert.equal(calls.filter(a=>a.name==='answer').length,1);
+  }finally{gate.resolve('');await c.stop();}
+});
 test('an explicitly enabled screen request captures once and applies the returned mark',async()=>{
   const f=fixture();
   const original=f.controller.ports.invoke;

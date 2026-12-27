@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {accountChoices, accountForModel, activeModel, preferredModel} from '../src/components/Shell/chat-selector.ts';
-import {SendActivity, TranscriptStreams} from '../src/components/Shell/ChatPanels.tsx';
+import {AudioRouteStatus, SendActivity, TranscriptStreams} from '../src/components/Shell/ChatPanels.tsx';
 import {INITIAL_SERVICE_STATE} from '../src/lib/overlay/contracts.ts';
 import {setLanguage} from '../src/lib/i18n/index.ts';
 
@@ -80,4 +80,14 @@ test('dispatch receipts show only channels actually sent',()=>{
   assert.match(html,/Microphone × 1/);
   assert.match(html,/Screenshots × 3/);
   assert.doesNotMatch(html,/System audio/);
+});
+test('direct audio does not promise a transcript and hybrid clearly marks a missing backup or retry',()=>{
+  const audioRoute={mode:'direct',requested:'hybrid',target:'google:audio',stt:false};
+  const html=streams({audioRoute,micActive:true,micTranscribing:true});
+  assert.match(html,/Direct audio · no transcript/);
+  assert.doesNotMatch(html,/being transcribed|Recognized speech/);
+  const status=snapshot=>renderToStaticMarkup(React.createElement(AudioRouteStatus,{snapshot}));
+  assert.match(status({audioRoute}),/Direct audio · no backup/);
+  assert.match(status({audioRoute:{...audioRoute,mode:'hybrid',stt:true},audioFallback:true}),/Text fallback/);
+  assert.equal(status({audioRoute,sleeping:true}),'');
 });

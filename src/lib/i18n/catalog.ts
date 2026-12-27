@@ -5,6 +5,53 @@ export const catalog: Record<string, Translations> = Object.create(null);
 
 // English and Ukrainian sources are aliases so older UI components share one catalog.
 const rows = String.raw`
+Choose a message in chat to share it to Saved Messages or send it via your bot. Only the selected text is shared.|Виберіть повідомлення в чаті, щоб зберегти його в «Збереженому» або надіслати через свого бота. Передається лише вибраний текст.|Выберите сообщение в чате, чтобы сохранить его в «Избранном» или отправить через своего бота. Передаётся только выбранный текст.
+Optional bot setup: create a bot with /newbot in @BotFather, then send /start to your bot. Enter a numeric chat ID or a public @channel where your bot can post.|За бажанням створіть бота командою /newbot у @BotFather і надішліть своєму боту /start. Вкажіть числовий ID чату або публічний @канал, де ваш бот може писати.|По желанию создайте бота командой /newbot в @BotFather и отправьте своему боту /start. Укажите числовой ID чата или публичный @канал, где ваш бот может писать.
+Bot token|Токен бота|Токен бота
+Telegram chat ID|ID чату Telegram|ID чата Telegram
+Leave blank to keep the saved token|Залиште порожнім, щоб зберегти чинний токен|Оставьте пустым, чтобы сохранить текущий токен
+The token stays in the system credential store. Saving settings sends nothing.|Токен зберігається в системному сховищі облікових даних. Під час збереження налаштувань нічого не надсилається.|Токен хранится в системном хранилище учётных данных. При сохранении настроек ничего не отправляется.
+Telegram settings saved.|Налаштування Telegram збережено.|Настройки Telegram сохранены.
+Telegram bot removed.|Бота Telegram від’єднано.|Бот Telegram отключён.
+Unable to access the system credential store.|Немає доступу до системного сховища облікових даних.|Нет доступа к системному хранилищу учётных данных.
+Check your Telegram bot token.|Перевірте токен бота Telegram.|Проверьте токен бота Telegram.
+Check the chat ID and bot permissions. Start the bot in Telegram first.|Перевірте ID чату й дозволи бота. Спочатку запустіть бота в Telegram.|Проверьте ID чата и разрешения бота. Сначала запустите бота в Telegram.
+Destination changed. Reopen the Telegram preview.|Одержувач змінився. Повторно відкрийте перегляд повідомлення Telegram.|Получатель изменился. Откройте предпросмотр Telegram заново.
+Telegram is busy. Wait before sending again.|Зачекайте перед повторним надсиланням у Telegram.|Подождите перед повторной отправкой в Telegram.
+Shorten this message before sending.|Скоротіть повідомлення перед надсиланням.|Сократите сообщение перед отправкой.
+Delivery unconfirmed. Check Telegram before retrying.|Доставку не підтверджено. Перед повторним надсиланням перевірте Telegram.|Доставка не подтверждена. Перед повторной отправкой проверьте Telegram.
+Parts already sent: {count}.|Уже надіслано частин: {count}.|Уже отправлено частей: {count}.
+Open Telegram|Відкрити Telegram|Открыть Telegram
+Copy text|Копіювати текст|Скопировать текст
+Unable to open Telegram.|Не вдалося відкрити Telegram.|Не удалось открыть Telegram.
+Telegram messages sent: {count}.|Надіслано повідомлень у Telegram: {count}.|Отправлено сообщений в Telegram: {count}.
+Message preview|Попередній перегляд повідомлення|Предпросмотр сообщения
+Choose Saved Messages or a chat in Telegram. The text goes into the share URL and may appear in browser history.|Виберіть «Збережене» або чат у Telegram. Текст увійде до посилання й може залишитися в історії браузера.|Выберите «Избранное» или чат в Telegram. Текст войдёт в ссылку и может остаться в истории браузера.
+Copy this text into Saved Messages or use your bot.|Скопіюйте цей текст у «Збережене» або скористайтеся своїм ботом.|Скопируйте этот текст в «Избранное» или воспользуйтесь своим ботом.
+Send via bot to {chat}|Надіслати через бота в {chat}|Отправить через бота в {chat}
+Set up a bot in Settings → Application → Telegram.|Налаштуйте бота в «Налаштування → Застосунок → Telegram».|Настройте бота в «Настройки → Приложение → Telegram».
+The bot will send this text in several messages.|Бот надішле цей текст кількома повідомленнями.|Бот отправит этот текст несколькими сообщениями.
+Audio processing|Обробка аудіо|Обработка аудио
+Hybrid · default|Гібридний · за замовчуванням|Гибридный · по умолчанию
+Direct audio|Пряме аудіо|Аудио напрямую
+Direct audio · no backup|Пряме аудіо без резерву|Аудио напрямую без резерва
+Direct audio · no transcript|Пряме аудіо без транскрипції|Аудио напрямую без расшифровки
+Text fallback|Резервне надсилання тексту|Резервная отправка текста
+Classic|Класичний|Классический
+Send audio and transcribe in parallel. If the audio request fails or times out, retry with the transcript.|Fluely надсилає аудіо й одночасно розпізнає мовлення. У разі помилки або перевищення часу очікування повторює запит із текстом.|Fluely отправляет аудио и одновременно распознаёт речь. При ошибке или превышении времени ожидания повторяет запрос с текстом.
+Send the recording to the model without a separate transcript or text retry.|Fluely надсилає запис прямо моделі без окремої транскрипції та без повторного запиту з текстом.|Fluely отправляет запись прямо модели без отдельной расшифровки и повторного запроса с текстом.
+Transcribe first. The answering model receives only the transcript for each recording.|Fluely спочатку розпізнає мовлення. Модель, що відповідає, отримує лише текст кожного запису.|Fluely сначала распознаёт речь. Модель, которая отвечает, получает только текст каждой записи.
+Hybrid and direct modes send recordings from enabled sources to your selected Codex or Antigravity model. Sleep mode and models without audio support use transcripts only.|У гібридному та прямому режимах Fluely надсилає записи з увімкнених джерел обраній моделі Codex або Antigravity. У режимі сну та для моделей без підтримки аудіо Fluely надсилає лише текст.|В гибридном и прямом режимах Fluely отправляет записи из включённых источников выбранной модели Codex или Antigravity. В режиме сна и для моделей без поддержки аудио Fluely отправляет только текст.
+Transcription uses the speech recognizer you choose. A cloud recognizer also receives the recording.|Мовлення розпізнає обраний вами рушій. Якщо він хмарний, запис також надходить до цього сервісу.|Речь распознаёт выбранный вами движок. Если он облачный, запись также поступает в этот сервис.
+Voice recording|Запис мовлення|Запись речи
+Audio request failed. Retrying with the transcript.|Не вдалося обробити аудіо. Повторюємо запит із розпізнаним текстом.|Не удалось обработать аудио. Повторяем запрос с распознанным текстом.
+This model cannot receive audio. Select speech recognition or an audio-capable subscription model.|Ця модель не приймає аудіо. Виберіть рушій розпізнавання мовлення або модель за підпискою з підтримкою аудіо.|Эта модель не принимает аудио. Выберите движок распознавания речи или модель по подписке с поддержкой аудио.
+Hybrid audio needs speech recognition for text fallback.|Щоб повторити запит із текстом у гібридному режимі, налаштуйте розпізнавання мовлення.|Для повторного запроса с текстом в гибридном режиме настройте распознавание речи.
+The direct audio request timed out.|Час очікування відповіді на прямий аудіозапит вичерпано.|Время ожидания ответа на прямой аудиозапрос истекло.
+Speech recognition returned no text for fallback.|Розпізнавання мовлення не повернуло тексту для повторного запиту.|Распознавание речи не вернуло текст для повторного запроса.
+Audio sent directly|Аудіо надіслано напряму|Аудио отправлено напрямую
+Hybrid audio|Гібридний режим аудіо|Гибридный режим аудио
+Transcript only|Лише розпізнаний текст|Только распознанный текст
 Model catalog|Каталог моделей|Каталог моделей
 Back to catalog|Назад до каталогу|Назад в каталог
 Add from Hugging Face|Додати з Hugging Face|Добавить из Hugging Face

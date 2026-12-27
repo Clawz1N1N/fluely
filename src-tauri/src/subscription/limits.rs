@@ -78,7 +78,7 @@ pub fn google(data: &Value) -> Vec<Limit> {
     limits
 }
 
-fn codex(data: &Value) -> Vec<Limit> {
+pub(super) fn codex(data: &Value) -> Vec<Limit> {
     let mut limits = Vec::new();
     let append = |limits: &mut Vec<Limit>, id: &str, bucket: &Value| {
         for key in ["primary", "secondary"] {

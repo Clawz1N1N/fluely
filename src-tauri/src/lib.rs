@@ -22,6 +22,8 @@ mod screen_marks;
 #[cfg(desktop)]
 mod subscription;
 #[cfg(desktop)]
+mod telegram;
+#[cfg(desktop)]
 mod vision;
 #[cfg(desktop)]
 mod sleep;
@@ -274,6 +276,7 @@ fn run_desktop() {
             continuous::update_capture_settings,
             continuous::continuous_add_question,
             continuous::continuous_add_transcript,
+            continuous::continuous_add_audio,
             continuous::start_continuous,
             continuous::stage_screen_frame,
             continuous::schedule_capture_tick,
@@ -292,6 +295,11 @@ fn run_desktop() {
             subscription::ask_chatgpt_subscription,
             subscription::google_subscription_status,
             subscription::ask_google_subscription,
+            subscription::warm_subscription,
+            subscription::cancel_subscription,
+            telegram::telegram_destination,
+            telegram::telegram_configure,
+            telegram::telegram_send,
             continuous::flush_continuous,
             continuous::continuous_set_audio_pending,
             vision::get_vision_settings,

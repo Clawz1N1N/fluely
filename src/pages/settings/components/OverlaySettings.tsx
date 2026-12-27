@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Camera, ChevronDown, Layers, Save } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { useI18n } from "@/lib/i18n";
+import { listenChatPreferences, updateChatPreferences } from "@/lib/overlay/chat-preferences";
+import type { AudioMode } from "@/lib/overlay/chat-preferences-core";
 import type { ShellSettings } from "@/lib/overlay/contracts";
 import { ACTION_LABELS, SHELL_ACTIONS } from "@/components/Shell/ShellControls";
 import { Switch } from "@/components/ui/switch";
@@ -83,8 +85,53 @@ const limits = [
   ["max_wait_secs", "Maximum wait, seconds", 2, 3600, 1],
 ] as const;
 
+export function AudioModePicker({ value, onChange }: { value: AudioMode; onChange: (mode: AudioMode) => void }) {
+  const { t } = useI18n();
+  const options = [
+    ["hybrid", t("Hybrid · default"), t("Send audio and transcribe in parallel. If the audio request fails or times out, retry with the transcript.")],
+    ["direct", t("Direct audio"), t("Send the recording to the model without a separate transcript or text retry.")],
+    ["classic", t("Classic"), t("Transcribe first. The answering model receives only the transcript for each recording.")],
+  ] as const;
+  return (
+    <fieldset className="min-w-0 space-y-2.5">
+      <legend className="text-sm font-medium">{t("Audio processing")}</legend>
+      <div className="grid gap-2 @2xl:grid-cols-3">
+        {options.map(([mode, name, description]) => (
+          <label key={mode} className="flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-sm transition-colors hover:bg-muted/50 has-checked:border-primary has-checked:bg-primary/5">
+            <input className="mt-1 shrink-0 accent-primary" type="radio" name="audio_mode" value={mode}
+              checked={value === mode} onChange={() => onChange(mode)} />
+            <span>
+              <span className="font-medium">{name}</span>
+              <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">{description}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+      <div className="space-y-1 text-xs leading-relaxed text-muted-foreground" aria-live="polite">
+        {value !== "classic" && <p>{t("Hybrid and direct modes send recordings from enabled sources to your selected Codex or Antigravity model. Sleep mode and models without audio support use transcripts only.")}</p>}
+        {value !== "direct" && <p>{t("Transcription uses the speech recognizer you choose. A cloud recognizer also receives the recording.")}</p>}
+        {value === "hybrid" && <p>{t("Hybrid audio needs speech recognition for text fallback.")}</p>}
+      </div>
+    </fieldset>
+  );
+}
+
 export function CaptureSettings() {
   const { settings, setSettings, busy, status, setFeedback, save, t } = useSettings<Capture>("get_capture_settings");
+  const [savedMode, setSavedMode] = useState<AudioMode>();
+  const [draftMode, setDraftMode] = useState<AudioMode>();
+  const [modeError, setModeError] = useState(false);
+  useEffect(() => {
+    let active = true;
+    let off: (() => void) | undefined;
+    void listenChatPreferences(prefs => {
+      if (active) setSavedMode(prefs.audio_mode);
+    }).then(stop => {
+      if (active) off = stop;
+      else stop();
+    }).catch(() => { if (active) setModeError(true); });
+    return () => { active = false; off?.(); };
+  }, []);
   const change = (patch: Partial<Capture>) => {
     if (settings) setSettings({ ...settings, ...patch });
     setFeedback("Unsaved changes");
@@ -99,7 +146,14 @@ export function CaptureSettings() {
           const capture = { ...settings };
           for (const [key] of limits) capture[key] = Number(data.get(key));
           if (data.has("interval")) capture.interval = Number(data.get("interval"));
-          void save(() => invoke("update_capture_settings", { settings: capture }),
+          void save(async () => {
+            await invoke("update_capture_settings", { settings: capture });
+            if (draftMode && draftMode !== savedMode) {
+              const prefs = await updateChatPreferences({ audio_mode: draftMode });
+              setSavedMode(prefs.audio_mode);
+            }
+            setDraftMode(undefined);
+          },
             "Screenshot and audio settings saved.", "Could not save screenshot and audio settings.");
         }}>
           <fieldset disabled={busy} className="min-w-0 space-y-5">
@@ -137,6 +191,11 @@ export function CaptureSettings() {
               <Toggle label={t("Microphone")} checked={settings.microphone} onChange={microphone => change({ microphone })} />
               <Toggle label={t("System sound")} checked={settings.system_audio} onChange={system_audio => change({ system_audio })} />
             </div>
+            {savedMode && <AudioModePicker value={draftMode ?? savedMode} onChange={mode => {
+              setDraftMode(mode);
+              setFeedback("Unsaved changes");
+            }} />}
+            {modeError && <p role="alert" className="text-sm text-destructive">{t("Could not load some settings. Reopen this page.")}</p>}
             <details className="group border-y py-4">
               <summary className="flex items-center justify-between gap-2 text-sm font-medium">
                 {t("Image quality and limits")}

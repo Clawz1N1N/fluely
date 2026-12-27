@@ -30,8 +30,9 @@ This is an independent fork of [Pluely](https://github.com/iamsrikanthnani/pluel
 |---|---|
 | **Work beside your apps** | The passive answer overlay is transparent and passes clicks through. Switch into interaction mode to type, move, or resize it. |
 | **Build your own controls** | Choose side strips, top/bottom strips, separate buttons, or a custom layout. Group, detach, reorder, enable, and position controls across monitors. Adjust size, spacing, columns, and opacity. |
-| **Talk and listen** | Native microphone and system-audio capture feed your chosen speech recognizer. Replies can use system, cloud, or separately configured Piper voices. |
-| **Send selected inputs together** | The chat and desktop status share a countdown. Send the selected audio transcripts and changed screen together every five seconds, or use **After speech** for earlier responses. |
+| **Talk and listen** | Send microphone and system audio directly to a compatible subscription model, transcribe it first, or run both in parallel. Replies can use system, cloud, or Piper voices. |
+| **Send selected inputs together** | The chat and desktop status share a countdown. Send the selected audio or transcripts and changed screen together every five seconds, or use **After speech** for earlier responses. |
+| **Share a message** | Preview and edit a single question or reply, open Telegram to choose Saved Messages or a chat, or send it through your own bot. |
 | **Read answers on screen** | Turn on captions to read the newest reply without opening chat. The independent drawing control lets the model place worked steps, formulas, graphs and annotations. [Desktop controls](docs/release-0.2.6.md) |
 | **Understand the screen** | Send changed screenshots through a visual model, or try the experimental pixel-to-text method. Text-only reasoning models can receive scene descriptions. |
 | **Choose models without writing cURL** | Add a service and API key, fetch its models, and select them in a searchable checkbox dialog. Configure multiple accounts, capabilities, context/output limits, rank, and quotas. |
@@ -105,6 +106,22 @@ The chat's compact toolbar provides prompt templates, reply language and length,
 **Neutral mode** means requests to an unavailable model wait without being sent while its rolling quota recovers. A different eligible model may be used in automatic selection; an explicitly selected model remains selected. The overlay continues running. Manually pausing a model lasts until you resume it. Zero budgets mean unlimited. Token accounting reserves a conservative input/output allowance before sending and replaces it with reported usage when available; missing usage retains the estimate.
 
 Reasoning values are translated into each provider's protocol. Some models always reason: **Off** then uses the lowest supported setting or the provider default. Custom effort names are forwarded where supported; entering a name does not create that capability in the model.
+
+## Audio delivery
+
+Choose a mode in **Settings → Capture**. Only enabled sources are included. Listening starts when you enable it.
+
+- **Hybrid** (default) sends WAV clips to an audio-capable Codex or Antigravity model while the selected speech recognizer prepares transcripts. If the direct request fails or times out before any answer starts, Fluely retries once with the transcripts. A retry can consume additional quota. With no recognizer configured, the chat indicates that text backup is unavailable.
+- **Direct** sends WAV clips without running a separate recognizer. This saves recognition work but leaves no local transcript.
+- **Classic** sends the transcript to the reasoning model. Sleep mode and models without advertised audio input also use this path. Choose a local recognizer to keep the recording on your computer.
+
+Hybrid can send a recording to two services if you choose cloud recognition. The selected CLI starts in the background. Each request uses a fresh thread or session on the same client, which shuts down after five idle minutes.
+
+## Telegram
+
+In chat interaction mode, choose **Telegram** beside a message. Check the preview before sharing. **Open Telegram** opens the [sharing dialog](https://core.telegram.org/widgets/share) where you choose a destination and confirm. Draft text can appear in browser history. Use **Copy text** for sensitive or long messages.
+
+For direct delivery, create a bot with [@BotFather](https://t.me/BotFather), start a chat with it, and save its token and destination in **Settings → Application → Telegram**. Use a numeric chat ID or a public channel handle with posting permission. The token stays in the system credential store. Saving settings sends nothing. The bot button sends only the reviewed text via [sendMessage](https://core.telegram.org/bots/api#sendmessage) with paid broadcasts disabled. Long messages are split. A bot conversation is separate from Saved Messages.
 
 ## Local AI and speech
 

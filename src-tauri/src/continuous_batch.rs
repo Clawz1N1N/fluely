@@ -71,12 +71,24 @@ impl FrameSamples {
     }
 }
 
+// Keep the core testable with plain rustc. Only the desktop event needs serde.
+#[cfg_attr(desktop, derive(serde::Serialize))]
+pub struct AudioClip {
+    pub id: String,
+    pub channel: String,
+    pub data: String,
+}
+
+pub const MAX_AUDIO_CLIPS: usize = 32;
+pub const MAX_AUDIO_BYTES: usize = 24 * 1024 * 1024;
+
 pub struct Dispatch<F, T> {
     pub request_id: u64,
     pub frames: Vec<F>,
     attachment_count:usize,
     kind: DispatchKind,
     pub transcript: Vec<T>,
+    pub audio: Vec<AudioClip>,
     pub questions: Vec<String>,
     pub client_ids: Vec<String>,
 }
@@ -85,6 +97,8 @@ pub struct BatchQueue<F, T> {
     frames: Vec<F>,
     attachments:Vec<F>,
     transcript: Vec<T>,
+    clips: Vec<AudioClip>,
+    next_clip_id: u64,
     questions: Vec<String>,
     client_ids: Vec<String>,
     first_pending: Option<Instant>,
@@ -101,6 +115,8 @@ impl<F, T> Default for BatchQueue<F, T> {
             frames: vec![],
             attachments:vec![],
             transcript: vec![],
+            clips: vec![],
+            next_clip_id: 1,
             questions: vec![],
             client_ids: vec![],
             first_pending: None,
@@ -118,6 +134,7 @@ impl<F, T> BatchQueue<F, T> {
         self.frames.clear();
         self.attachments.clear();
         self.transcript.clear();
+        self.clips.clear();
         self.questions.clear();
         self.first_pending = None;
         self.forced.clear();
@@ -126,20 +143,34 @@ impl<F, T> BatchQueue<F, T> {
         // acknowledge/release exactly once after the transition cancels them.
         std::mem::take(&mut self.client_ids)
     }
-    pub fn discard_source(&mut self, screen:bool, keep:impl FnMut(&T)->bool) {
-        if screen {
+    pub fn discard_source(&mut self, channel:&str, keep:impl FnMut(&T)->bool) {
+        if channel=="screen" {
             self.frames.clear();
             self.forced.retain(|kind|*kind!=DispatchKind::Screen);
         } else {
             self.transcript.retain(keep);
-            if self.transcript.is_empty(){self.forced.retain(|kind|*kind!=DispatchKind::Audio);}
+            self.clips.retain(|clip|clip.channel!=channel);
+            if !self.has_audio(){self.forced.retain(|kind|*kind!=DispatchKind::Audio);}
         }
-        if self.frames.is_empty() && self.transcript.is_empty() && self.questions.is_empty(){
+        if self.frames.is_empty() && !self.has_audio() && self.questions.is_empty(){
             self.first_pending=None;
             self.combined_due=false;
         }
     }
-    pub fn has_transcript(&self)->bool { !self.transcript.is_empty() }
+    pub fn has_clips(&self) -> bool { !self.clips.is_empty() }
+    pub fn has_audio(&self) -> bool { !self.transcript.is_empty() || self.has_clips() }
+    pub fn stage_clip(&mut self, channel: String, data: String, now: Instant) -> Result<String, String> {
+        // Reject overload explicitly so hybrid mode can fall back to text.
+        let used = self.clips.iter().map(|clip| clip.data.len()).sum::<usize>();
+        if self.clips.len() >= MAX_AUDIO_CLIPS || data.len() > MAX_AUDIO_BYTES.saturating_sub(used) {
+            return Err("Pending audio exceeds 32 clips or 24 MiB".into());
+        }
+        let id = format!("wav-{}", self.next_clip_id);
+        self.next_clip_id = self.next_clip_id.checked_add(1).ok_or("Audio clip ID exhausted")?;
+        self.mark_pending(now);
+        self.clips.push(AudioClip { id: id.clone(), channel, data });
+        Ok(id)
+    }
     fn mark_pending(&mut self, now: Instant) {
         self.first_pending.get_or_insert(now);
     }
@@ -204,7 +235,7 @@ impl<F, T> BatchQueue<F, T> {
     }
     pub fn force(&mut self, kind: DispatchKind) {
         let available = match kind {
-            DispatchKind::Audio => self.audio_pending > 0 || !self.transcript.is_empty(),
+            DispatchKind::Audio => self.audio_pending > 0 || self.has_audio(),
             DispatchKind::Screen => !self.frames.is_empty(),
             DispatchKind::Combined => false,
         };
@@ -219,13 +250,14 @@ impl<F, T> BatchQueue<F, T> {
         self.combined_due |= include_automatic && self.first_pending.is_some();
         if self.in_flight.is_some() { return None; }
         let mut forced_index = None;
+        let has_audio = self.has_audio();
         self.forced.retain(|kind| match kind {
-            DispatchKind::Audio => self.audio_pending > 0 || !self.transcript.is_empty(),
+            DispatchKind::Audio => self.audio_pending > 0 || has_audio,
             DispatchKind::Screen => !self.frames.is_empty(),
             DispatchKind::Combined => false,
         });
         for (index, kind) in self.forced.iter().enumerate() {
-            if *kind == DispatchKind::Screen || !self.transcript.is_empty() {
+            if *kind == DispatchKind::Screen || has_audio {
                 forced_index = Some(index);
                 break;
             }
@@ -241,10 +273,13 @@ impl<F, T> BatchQueue<F, T> {
         self.in_flight = Some(id);
         let mut batch = Dispatch {
             request_id: id, kind, frames: vec![], attachment_count: 0,
-            transcript: vec![], questions: vec![], client_ids: vec![],
+            transcript: vec![], audio: vec![], questions: vec![], client_ids: vec![],
         };
         if kind != DispatchKind::Audio { batch.frames = std::mem::take(&mut self.frames); }
-        if kind != DispatchKind::Screen { batch.transcript = std::mem::take(&mut self.transcript); }
+        if kind != DispatchKind::Screen {
+            batch.transcript = std::mem::take(&mut self.transcript);
+            batch.audio = std::mem::take(&mut self.clips);
+        }
         if kind == DispatchKind::Combined {
             self.combined_due = false;
             batch.attachment_count = self.attachments.len();
@@ -252,7 +287,7 @@ impl<F, T> BatchQueue<F, T> {
             batch.questions = std::mem::take(&mut self.questions);
             batch.client_ids = std::mem::take(&mut self.client_ids);
         }
-        if self.frames.is_empty() && self.transcript.is_empty() && self.questions.is_empty() {
+        if self.frames.is_empty() && !self.has_audio() && self.questions.is_empty() {
             self.first_pending = None;
             self.combined_due = false;
         }
@@ -274,7 +309,10 @@ impl<F, T> BatchQueue<F, T> {
             }
             self.frames = batch.frames;
         }
-        if batch.kind != DispatchKind::Screen { self.transcript = batch.transcript; }
+        if batch.kind != DispatchKind::Screen {
+            self.transcript = batch.transcript;
+            self.clips = batch.audio;
+        }
         if batch.kind == DispatchKind::Combined {
             self.combined_due = true;
             self.questions = batch.questions;
@@ -292,6 +330,79 @@ impl<F, T> BatchQueue<F, T> {
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn clips_wait_for_combined_barrier_and_keep_ids_on_busy_retry() {
+        let mut q = BatchQueue::<u8, &str>::default();
+        let now = Instant::now();
+        let initial = q.stage_clip("[mic]".into(), "first".into(), now).unwrap();
+        let first = q.dispatch().unwrap();
+        assert_eq!(first.audio[0].id, initial);
+        assert!(first.transcript.is_empty());
+        q.audio(true).unwrap();
+        let mic = q.stage_clip("[mic]".into(), "second".into(), now).unwrap();
+        assert_ne!(mic, initial);
+        q.frames(vec![1], 3, now);
+        assert!(q.dispatch().is_none());
+        q.acknowledge(first.request_id).unwrap();
+        assert!(q.dispatch_with_policy(false).is_none());
+        let sys = q.stage_clip("[system]".into(), "third".into(), now).unwrap();
+        q.transcript("earlier transcript", now);
+        q.audio(false).unwrap();
+        let batch = q.dispatch_with_policy(false).unwrap();
+        q.restore(batch, now);
+        let retry = q.dispatch_with_policy(false).unwrap();
+        assert_eq!(retry.frames, [1]);
+        assert_eq!(retry.transcript, ["earlier transcript"]);
+        assert_eq!(retry.audio.len(), 2);
+        assert_eq!(retry.audio[0].id, mic);
+        assert_eq!(retry.audio[1].id, sys);
+        assert_eq!(retry.audio[1].data, "third");
+        q.acknowledge(retry.request_id).unwrap();
+        assert!(q.dispatch().is_none());
+    }
+
+    #[test]
+    fn forced_screen_never_sends_audio_and_muting_discards_only_its_channel() {
+        let mut q = BatchQueue::<u8, &str>::default();
+        let now = Instant::now();
+        q.stage_clip("[mic]".into(), "skip".into(), now).unwrap();
+        q.stage_clip("[system]".into(), "keep".into(), now).unwrap();
+        q.force_screen(vec![4], 1, now);
+        q.force(DispatchKind::Audio);
+        let screen = q.dispatch_with_policy(false).unwrap();
+        assert!(screen.audio.is_empty());
+        q.discard_source("[mic]", |_| true);
+        q.acknowledge(screen.request_id).unwrap();
+        let audio = q.dispatch_with_policy(false).unwrap();
+        assert_eq!(audio.audio.len(), 1);
+        assert_eq!(audio.audio[0].data, "keep");
+        assert!(audio.frames.is_empty());
+        q.acknowledge(audio.request_id).unwrap();
+        q.stage_clip("[mic]".into(), "old".into(), now).unwrap();
+        q.force(DispatchKind::Audio);
+        q.discard_context();
+        assert!(!q.has_audio());
+        q.stage_clip("[mic]".into(), "new".into(), now).unwrap();
+        assert!(q.dispatch_with_policy(false).is_none());
+        let latest = q.dispatch().unwrap();
+        assert_eq!(latest.audio.len(), 1);
+        assert_eq!(latest.audio[0].data, "new");
+    }
+
+    #[test]
+    fn audio_queue_overflow_is_explicit_and_preserves_accepted_clips() {
+        let mut q = BatchQueue::<u8, &str>::default();
+        let now = Instant::now();
+        for _ in 0..MAX_AUDIO_CLIPS {
+            q.stage_clip("[mic]".into(), "test".into(), now).unwrap();
+        }
+        assert!(q.stage_clip("[system]".into(), "more".into(), now).is_err());
+        assert_eq!(q.dispatch().unwrap().audio.len(), MAX_AUDIO_CLIPS);
+        assert!(q.stage_clip("[mic]".into(), "A".repeat(MAX_AUDIO_BYTES+1), now).is_err());
+        assert!(!q.has_clips());
+    }
+
     #[test]
     fn a_deadline_survives_backpressure_but_an_ack_does_not_send_early() {
         let mut q = BatchQueue::default();
@@ -326,8 +437,8 @@ mod tests {
         q.transcript("system",now);
         q.transcript("mic",now);
         q.question_with_attachments("keep".into(),vec![2],now).unwrap();
-        q.discard_source(false,|s|*s!="mic");
-        q.discard_source(true,|_|true);
+        q.discard_source("[mic]",|s|*s!="mic");
+        q.discard_source("screen",|_|true);
         let sent=q.dispatch().unwrap();
         assert_eq!(sent.frames,[2]);
         assert_eq!(sent.transcript,["system"]);

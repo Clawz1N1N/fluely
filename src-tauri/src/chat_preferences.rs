@@ -9,7 +9,7 @@ pub struct ChatPreferencesState(pub Mutex<Option<Value>>);
 
 fn defaults() -> Value {
     json!({"revision":0,"initialized":false,"system_prompt":"","structured_prompt":"",
-        "prompt_id":null,"response_language":"auto","response_length":"auto",
+        "prompt_id":null,"response_language":"auto","response_length":"auto","audio_mode":"hybrid",
         "codex_images":true,"codex_model":"","codex_effort":"","agy_model":"","agy_effort":"",
         "mode_prompts":[],"selections":{},"use_chatgpt_subscription":false,"use_google_subscription":false})
 }
@@ -27,6 +27,9 @@ fn merge(current: &mut Value, patch: Value) -> Result<(), String> {
     let fields=patch.as_object().ok_or("Chat preferences patch must be an object")?;
     for (key,value) in fields {
         if !current.as_object().unwrap().contains_key(key) { return Err(format!("Unknown chat preference: {key}")); }
+        if key=="audio_mode" && !matches!(value.as_str(), Some("hybrid" | "direct" | "classic")) {
+            return Err("Invalid audio mode".into());
+        }
         if key=="selections" {
             let selections=value.as_object().ok_or("Invalid source selections")?;
             for (kind,selection) in selections {
@@ -107,5 +110,22 @@ mod tests {
     #[test] fn offline_system_stt_is_a_valid_source(){
         let mut value=defaults();merge(&mut value,json!({"selections":{"stt":{"source":"system","provider_id":"installed-en"}}})).unwrap();
         assert_eq!(value["selections"]["stt"]["source"],"system");
+    }
+    #[test] fn old_profiles_default_to_hybrid_and_preserve_audio_mode_on_other_edits(){
+        let mut value=defaults();
+        merge(&mut value,json!({"initialized":true,"codex_model":"saved"})).unwrap();
+        assert_eq!(value["audio_mode"],"hybrid");
+        for mode in ["classic","direct","hybrid"] {
+            merge(&mut value,json!({"audio_mode":mode})).unwrap();
+            merge(&mut value,json!({"response_length":"short"})).unwrap();
+            let mut reloaded=defaults();
+            merge(&mut reloaded,serde_json::from_slice(&serde_json::to_vec(&value).unwrap()).unwrap()).unwrap();
+            assert_eq!(reloaded["audio_mode"],mode);
+            assert_eq!(reloaded["codex_model"],"saved");
+        }
+        for invalid in [json!("stream"),json!(""),json!(1),Value::Null] {
+            assert!(merge(&mut value,json!({"audio_mode":invalid})).is_err());
+            assert_eq!(value["audio_mode"],"hybrid");
+        }
     }
 }
